@@ -1,0 +1,13 @@
+-keepattributes *Annotation*, InnerClasses
+-keepclassmembers class kotlinx.serialization.json.** { *** Companion; }
+-keep,includedescriptorclasses class com.alloy.chat.**$$serializer { *; }
+-keepclassmembers class com.alloy.chat.** { *** Companion; }
+-keepclasseswithmembers class com.alloy.chat.** { kotlinx.serialization.KSerializer serializer(...); }
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class *
+-keep class com.alloy.chat.core.database.entity.** { *; }
+-dontwarn okhttp3.internal.platform.**
+-dontwarn io.noties.prism4j.**
+-dontwarn io.noties.markwon.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn com.google.crypto.tink.**
