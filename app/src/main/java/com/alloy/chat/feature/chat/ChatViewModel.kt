@@ -15,6 +15,9 @@ import com.alloy.chat.core.database.dao.ProviderConfigDao
 import com.alloy.chat.core.brand.ModelBrandRegistry
 import com.alloy.chat.core.datastore.PreferencesManager
 import com.alloy.chat.core.security.ApiKeyManager
+import com.alloy.chat.core.skills.KimiSkillRegistry
+import com.alloy.chat.core.skills.SkillStore
+import com.alloy.chat.core.skills.KimiSkill
 import com.alloy.chat.data.remote.provider.ProviderRegistry
 import com.alloy.chat.domain.model.*
 import com.alloy.chat.domain.repository.ChatRepository
@@ -28,6 +31,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -38,10 +42,12 @@ import okhttp3.Request
 import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.net.URLConnection
 import java.nio.charset.Charset
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 data class ModelOption(val provider: String, val modelId: String, val displayName: String)
@@ -49,7 +55,23 @@ data class NetworkContext(val promptText: String = "", val traceText: String = "
 private data class NetworkPlan(val shouldSearch: Boolean, val queries: List<String>, val reason: String)
 private data class WorkspaceContext(val promptText: String = "", val traceText: String = "")
 data class WorkspaceWritePreview(val path: String, val preview: String)
+data class WorkspaceDeletePreview(val path: String)
+data class WorkspaceDownloadPreview(val url: String, val path: String, val estimatedSizeBytes: Long? = null)
+data class SkillInstallPreview(val name: String, val description: String, val sourceUrl: String, val promptPreview: String)
 private data class WebSource(val title: String, val url: String, val snippet: String = "")
+private data class WorkspaceWriteAction(val path: String, val body: String)
+private data class WorkspaceDownloadAction(val url: String, val path: String, val estimatedSizeBytes: Long?)
+private data class ParsedAssistantActions(
+    val cleanContent: String,
+    val traceText: String,
+    val writes: List<WorkspaceWriteAction> = emptyList(),
+    val deletes: List<String> = emptyList(),
+    val downloads: List<WorkspaceDownloadAction> = emptyList(),
+    val skills: List<KimiSkill> = emptyList()
+)
+
+private const val MAX_SKILL_DOWNLOAD_BYTES = 512L * 1024L
+private const val MAX_DIRECT_SKILLS = 32
 
 data class ChatUiState(
     val messages: List<Message> = emptyList(),
@@ -63,9 +85,13 @@ data class ChatUiState(
     val pendingInput: String = "",
     val draftAttachments: List<String> = emptyList(),
     val networkEnabled: Boolean = true,
+    val showReasoning: Boolean = true,
     val globalInstruction: String = "",
     val workspaceUri: String = "",
     val pendingWorkspaceWrites: List<WorkspaceWritePreview> = emptyList(),
+    val pendingWorkspaceDeletes: List<WorkspaceDeletePreview> = emptyList(),
+    val pendingWorkspaceDownloads: List<WorkspaceDownloadPreview> = emptyList(),
+    val pendingSkillInstalls: List<SkillInstallPreview> = emptyList(),
     val workspaceWriteNotice: String = ""
 )
 
@@ -82,6 +108,7 @@ class ChatViewModel @Inject constructor(
     private val apiKeyManager: ApiKeyManager,
     private val providerRegistry: ProviderRegistry,
     private val exportEngine: ExportEngine,
+    private val skillStore: SkillStore,
     private val client: OkHttpClient,
     private val json: Json
 ) : ViewModel() {
@@ -95,16 +122,38 @@ class ChatViewModel @Inject constructor(
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
     private var streamJob: Job? = null
-    private var pendingWorkspaceWritePayloads: List<Pair<String, String>> = emptyList()
+    private var pendingWorkspaceWritePayloads: List<WorkspaceWriteAction> = emptyList()
+    private var pendingWorkspaceDeletePayloads: List<String> = emptyList()
+    private var pendingWorkspaceDownloadPayloads: List<WorkspaceDownloadAction> = emptyList()
+    private var pendingSkillInstallPayloads: List<KimiSkill> = emptyList()
     private var pendingWorkspaceAssistantId: Long? = null
     private var pendingWorkspaceAssistantContent: String = ""
     private var pendingWorkspaceAssistantReasoning: String = ""
+    private var activeRequestId: Long = 0L
+    private var currentAssistantMessageId: Long? = null
+    private val webClient: OkHttpClient = client.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
+        .build()
+    private val downloadClient: OkHttpClient = client.newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(120, TimeUnit.SECONDS)
+        .build()
 
     init {
         viewModelScope.launch {
             launch {
                 prefsManager.showSearch.collect { enabled ->
                     _uiState.update { it.copy(networkEnabled = enabled) }
+                }
+            }
+            launch {
+                prefsManager.showReasoning.collect { enabled ->
+                    _uiState.update { it.copy(showReasoning = enabled) }
                 }
             }
             launch {
@@ -145,8 +194,14 @@ class ChatViewModel @Inject constructor(
                 ?: navModelId?.takeIf { it.isNotBlank() }
                 ?: defaultModel
 
-            // 如果导航参数带了 provider/model，但数据库中没保存，则更新数据库
-            if ((navProvider != null || navModelId != null) && conv != null) {
+            // 空对话也要立即落库默认模型，避免重启后又回到列表第一个模型。
+            if (conv != null && (
+                    navProvider != null ||
+                    navModelId != null ||
+                    conv.modelProvider.isNullOrBlank() ||
+                    conv.modelId.isNullOrBlank()
+                )
+            ) {
                 if (provider.isNotBlank() && modelId.isNotBlank()) {
                     conversationRepository.updateModel(conversationId, provider, modelId)
                 }
@@ -276,6 +331,8 @@ class ChatViewModel @Inject constructor(
         }
 
         streamJob?.cancel()
+        val requestId = activeRequestId + 1
+        activeRequestId = requestId
 
         streamJob = viewModelScope.launch {
             val config = configDao.getById(state.currentProvider)
@@ -340,9 +397,45 @@ class ChatViewModel @Inject constructor(
                     modelProvider = state.currentProvider, modelId = state.currentModel
                 )
             )
+            currentAssistantMessageId = assistantId
+            fun isActiveRequest(): Boolean = activeRequestId == requestId && currentAssistantMessageId == assistantId
             _uiState.update { it.copy(isStreaming = true, streamingContent = "", error = null) }
 
+            maybeDirectSkillInstallActions(content)?.let { skills ->
+                pendingSkillInstallPayloads = skills
+                pendingWorkspaceAssistantId = assistantId
+                pendingWorkspaceAssistantContent = "已识别到 Skill 安装请求。请确认后，我会把这些 Skill 安装到本机并在后续对话中启用。"
+                pendingWorkspaceAssistantReasoning = "直接安装 Skills\n来源：${extractUrls(content).firstOrNull().orEmpty()}\n数量：${skills.size}"
+                conversationRepository.finalizeStreaming(
+                    assistantId,
+                    pendingWorkspaceAssistantContent,
+                    pendingWorkspaceAssistantReasoning
+                )
+                publishPendingActions()
+                _uiState.update { it.copy(isStreaming = false) }
+                currentAssistantMessageId = null
+                return@launch
+            }
+
+            maybeDirectDownloadAction(content)?.let { action ->
+                pendingWorkspaceDownloadPayloads = listOf(action)
+                pendingWorkspaceAssistantId = assistantId
+                pendingWorkspaceAssistantContent = "已识别到下载请求。请确认后，我会把文件下载到工作目录：`${action.path}`。"
+                pendingWorkspaceAssistantReasoning = "直接下载\nURL：${action.url}\n估算大小：${formatBytes(action.estimatedSizeBytes)}"
+                conversationRepository.finalizeStreaming(
+                    assistantId,
+                    pendingWorkspaceAssistantContent,
+                    pendingWorkspaceAssistantReasoning
+                )
+                publishPendingActions()
+                _uiState.update { it.copy(isStreaming = false) }
+                currentAssistantMessageId = null
+                return@launch
+            }
+
             val (_, fileNoteText) = buildAttachmentPayloads(attachments)
+            val enabledSkills = skillStore.getEnabledSkills()
+            val activeSkill = KimiSkillRegistry.resolve(content, enabledSkills)
             val workspaceContext = runCatching { buildWorkspaceContext(content) }
                 .getOrElse { WorkspaceContext(traceText = "工作目录\n状态：准备失败：${it.message ?: "未知错误"}") }
             val networkPlan = if (_uiState.value.networkEnabled) {
@@ -356,30 +449,36 @@ class ChatViewModel @Inject constructor(
             }
             val networkContext = if (networkPlan.shouldSearch) {
                 val query = networkPlan.queries.joinToString(" ").ifBlank { content }
-                runCatching {
-                    val fetched = fetchNetworkContext(query)
-                    fetched.copy(
-                        traceText = buildString {
-                            append("联网决策：")
-                            append(networkPlan.reason.ifBlank { "模型判断需要联网。" })
-                            append("\n")
-                            if (networkPlan.queries.isNotEmpty()) {
-                                append("查询词：")
-                                append(networkPlan.queries.joinToString(" | "))
+                withTimeoutOrNull(22_000) {
+                    runCatching {
+                        val fetched = fetchNetworkContext(query)
+                        fetched.copy(
+                            traceText = buildString {
+                                append("联网决策：")
+                                append(networkPlan.reason.ifBlank { "模型判断需要联网。" })
                                 append("\n")
+                                if (networkPlan.queries.isNotEmpty()) {
+                                    append("查询词：")
+                                    append(networkPlan.queries.joinToString(" | "))
+                                    append("\n")
+                                }
+                                append(fetched.traceText)
                             }
-                            append(fetched.traceText)
-                        }
-                    )
-                }.getOrElse {
-                    NetworkContext(traceText = "联网检索\n查询：$query\n状态：检索失败：${it.message ?: "未知错误"}")
-                }
+                        )
+                    }.getOrElse {
+                        NetworkContext(traceText = "联网检索\n查询：$query\n状态：检索失败：${it.message ?: "未知错误"}")
+                    }
+                } ?: NetworkContext(traceText = "联网检索\n查询：$query\n状态：超时，已跳过联网资料，继续回答。")
             } else {
                 NetworkContext(
                     traceText = if (networkPlan.reason.isNotBlank() && networkPlan.reason != "联网开关已关闭。") {
                         "联网决策：未联网\n原因：${networkPlan.reason}"
                     } else ""
                 )
+            }
+            if (!isActiveRequest()) {
+                conversationRepository.deleteMessage(assistantId)
+                return@launch
             }
             val finalUserContent = buildString {
                 append(content)
@@ -396,7 +495,8 @@ class ChatViewModel @Inject constructor(
                     append(networkContext.promptText)
                 }
             }
-            val initialReasoning = listOf(networkContext.traceText, workspaceContext.traceText)
+            val skillTrace = activeSkill?.let { "Skill\n已启用：${it.name}\n${it.description}" }.orEmpty()
+            val initialReasoning = listOf(skillTrace, networkContext.traceText, workspaceContext.traceText)
                 .filter { it.isNotBlank() }
                 .joinToString("\n\n")
             if (initialReasoning.isNotBlank()) {
@@ -408,8 +508,22 @@ class ChatViewModel @Inject constructor(
                 append("当前客户端正在调用的模型标识：provider=${state.currentProvider}, model=${state.currentModel}。\n")
                 append("当用户询问当前模型名称、编号、模型身份或上游模型时，请如实回答这个客户端收到的模型标识；如果不知道真实上游内部编号，请明确说明不知道，不要拒绝或装作无法回答。\n\n")
                 append("你运行在基米说 App 中，具备受限工作目录能力。客户端会把用户选择的工作目录或 App 私有工作目录限制为唯一可读写范围。\n")
-                append("当用户明确要求创建或修改文件时，你可以在最终回答末尾输出一个或多个动作块：<workspace_write path=\"相对路径/文件名.txt\">文件完整内容</workspace_write>。客户端会先安全校验路径，再在界面里要求用户确认后写入文件，并从可见回答中移除这些动作块。\n")
+                append("当用户明确要求创建或修改文件时，你可以在最终回答末尾输出动作块：<workspace_write path=\"相对路径/文件名.txt\">文件完整内容</workspace_write>。\n")
+                append("当用户明确要求删除工作目录内文件时，你可以输出：<workspace_delete path=\"相对路径/文件名.txt\"/>。\n")
+                append("当用户明确要求下载网络文件到工作目录时，你可以输出：<workspace_download url=\"https://...\" path=\"相对路径/文件名.ext\"/>。客户端会先估算大小并要求用户确认，确认前不得声称已下载。\n")
+                append("重要：不要说“我不能访问 GitHub / 不能下载 / 没有 HTTP 客户端”。基米说客户端会替你执行联网搜索、网页读取、GitHub 访问、URL 下载和 Skill 安装确认。你只需要给出准确 URL 或动作块；信息不足时先要求用户提供仓库/URL。\n")
+                append("如果用户要求安装 Claude Code / opencode / agent skills 风格的 SKILL.md，你可以建议用户在设置-Skills 用 GitHub 仓库/目录/文件 URL 安装；如果你已经知道具体 SKILL.md 内容，也可以输出 skill_install 动作块申请安装。\n")
                 append("不要尝试访问工作目录以外的路径，不要请求 shell 权限；读取和列出文件时，客户端会把可用内容放入“基米说工作目录上下文”。\n\n")
+                append("基米说支持手机端 Skills。当前已启用 Skills：\n")
+                append(KimiSkillRegistry.summary(enabledSkills).ifBlank { "（无）" })
+                append("\n\n")
+                append("如果现有 Skills 不足以完成任务，你可以申请安装新 Skill，但必须输出动作块：<skill_install name=\"名称\" description=\"说明\" keywords=\"关键词1,关键词2\" source_url=\"可选来源\">Skill 的完整系统指令</skill_install>。客户端会展示给用户确认，确认后才安装。\n")
+                append("\n\n")
+                activeSkill?.let { skill ->
+                    append("本轮已启用 Skill：${skill.name}\n")
+                    append(skill.systemPrompt)
+                    append("\n\n")
+                }
                 if (_uiState.value.globalInstruction.isNotBlank()) {
                     append("以下是用户设置的全局指令，所有对话和所有模型都必须优先遵守：\n")
                     append(_uiState.value.globalInstruction.trim())
@@ -433,7 +547,7 @@ class ChatViewModel @Inject constructor(
             }
 
             val (currentImages, _) = buildAttachmentPayloads(attachments)
-            val history = previousMessages.filter { it.content.isNotBlank() }
+            val history = previousMessages.filter { it.content.isNotBlank() && !it.isStreaming }
                 .map { messageToChatMessage(it) } + ChatMessage("user", finalUserContent, currentImages)
 
             val contentBuilder = StringBuilder()
@@ -446,6 +560,7 @@ class ChatViewModel @Inject constructor(
                     apiKey = apiKey, baseUrl = baseUrl,
                     messages = history, systemPrompt = systemPrompt
                 ).collect { event ->
+                    if (!isActiveRequest()) return@collect
                     when (event) {
                         is StreamEvent.Token -> {
                             contentBuilder.append(event.text)
@@ -457,7 +572,7 @@ class ChatViewModel @Inject constructor(
                         }
                         is StreamEvent.Done -> {
                             if (!workspaceWritesApplied) {
-                                val (cleanContent, trace) = applyWorkspaceWritesFromResponse(contentBuilder.toString(), assistantId)
+                                val (cleanContent, trace) = applyAssistantActionsFromResponse(contentBuilder.toString(), assistantId)
                                 contentBuilder.clear()
                                 contentBuilder.append(cleanContent)
                                 if (trace.isNotBlank()) {
@@ -467,18 +582,11 @@ class ChatViewModel @Inject constructor(
                                 workspaceWritesApplied = true
                             }
                             conversationRepository.finalizeStreaming(assistantId, contentBuilder.toString(), reasoningBuilder.toString())
-                            if (pendingWorkspaceWritePayloads.isNotEmpty()) {
+                            if (hasPendingActions()) {
                                 pendingWorkspaceAssistantId = assistantId
                                 pendingWorkspaceAssistantContent = contentBuilder.toString()
                                 pendingWorkspaceAssistantReasoning = reasoningBuilder.toString()
-                                _uiState.update {
-                                    it.copy(
-                                        pendingWorkspaceWrites = pendingWorkspaceWritePayloads.map { (path, body) ->
-                                            WorkspaceWritePreview(path = path, preview = body.lineSequence().take(3).joinToString(" ").take(120))
-                                        },
-                                        workspaceWriteNotice = "检测到 ${pendingWorkspaceWritePayloads.size} 个写入请求，等待确认"
-                                    )
-                                }
+                                publishPendingActions()
                             } else {
                                 clearPendingWorkspaceWrites()
                             }
@@ -495,9 +603,9 @@ class ChatViewModel @Inject constructor(
                         }
                     }
                 }
-                if (_uiState.value.isStreaming) {
+                if (_uiState.value.isStreaming && isActiveRequest()) {
                     if (!workspaceWritesApplied) {
-                        val (cleanContent, trace) = applyWorkspaceWritesFromResponse(contentBuilder.toString(), assistantId)
+                        val (cleanContent, trace) = applyAssistantActionsFromResponse(contentBuilder.toString(), assistantId)
                         contentBuilder.clear()
                         contentBuilder.append(cleanContent)
                         if (trace.isNotBlank()) {
@@ -507,28 +615,32 @@ class ChatViewModel @Inject constructor(
                         workspaceWritesApplied = true
                     }
                     conversationRepository.finalizeStreaming(assistantId, contentBuilder.toString(), reasoningBuilder.toString())
-                    if (pendingWorkspaceWritePayloads.isNotEmpty()) {
+                    if (hasPendingActions()) {
                         pendingWorkspaceAssistantId = assistantId
                         pendingWorkspaceAssistantContent = contentBuilder.toString()
                         pendingWorkspaceAssistantReasoning = reasoningBuilder.toString()
-                        _uiState.update {
-                            it.copy(
-                                pendingWorkspaceWrites = pendingWorkspaceWritePayloads.map { (path, body) ->
-                                    WorkspaceWritePreview(path = path, preview = body.lineSequence().take(3).joinToString(" ").take(120))
-                                },
-                                workspaceWriteNotice = "检测到 ${pendingWorkspaceWritePayloads.size} 个写入请求，等待确认"
-                            )
-                        }
+                        publishPendingActions()
                     } else {
                         clearPendingWorkspaceWrites()
                     }
                     _uiState.update { it.copy(isStreaming = false) }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
+                if (!isActiveRequest()) {
+                    conversationRepository.deleteMessage(assistantId)
+                    clearPendingWorkspaceWrites()
+                    _uiState.update { it.copy(isStreaming = false) }
+                    return@launch
+                }
                 conversationRepository.finalizeStreaming(assistantId, contentBuilder.toString(), reasoningBuilder.toString())
                 _uiState.update { it.copy(isStreaming = false) }
-                throw e
             } catch (e: Exception) {
+                if (!isActiveRequest()) {
+                    conversationRepository.deleteMessage(assistantId)
+                    clearPendingWorkspaceWrites()
+                    _uiState.update { it.copy(isStreaming = false) }
+                    return@launch
+                }
                 val errContent = if (contentBuilder.isNotEmpty()) {
                     "${contentBuilder}\n\n\u26A0\ufe0f ${e.message}"
                 } else {
@@ -536,26 +648,57 @@ class ChatViewModel @Inject constructor(
                 }
                 conversationRepository.finalizeStreaming(assistantId, errContent, reasoningBuilder.toString())
                 _uiState.update { it.copy(isStreaming = false, error = e.message ?: "请求失败") }
+            } finally {
+                if (currentAssistantMessageId == assistantId) {
+                    currentAssistantMessageId = null
+                }
             }
         }
         return true
     }
 
     fun stopStreaming() {
+        val assistantId = currentAssistantMessageId
+        activeRequestId += 1
+        currentAssistantMessageId = null
         streamJob?.cancel()
+        streamJob = null
+        clearPendingWorkspaceWrites()
+        _uiState.update { it.copy(isStreaming = false, streamingContent = "", error = null) }
+        assistantId?.let { id ->
+            viewModelScope.launch { conversationRepository.deleteMessage(id) }
+        }
     }
 
     fun clearError() { _uiState.update { it.copy(error = null) } }
-    fun confirmWorkspaceWrites() {
-        val payloads = pendingWorkspaceWritePayloads
+    fun confirmPendingActions() {
+        val writePayloads = pendingWorkspaceWritePayloads
+        val deletePayloads = pendingWorkspaceDeletePayloads
+        val downloadPayloads = pendingWorkspaceDownloadPayloads
+        val skillPayloads = pendingSkillInstallPayloads
         val assistantId = pendingWorkspaceAssistantId
-        if (payloads.isEmpty() || assistantId == null) return
+        if (!hasPendingActions() || assistantId == null) return
         viewModelScope.launch(Dispatchers.IO) {
-            val trace = StringBuilder("工作目录写入\n")
-            payloads.forEach { (path, body) ->
-                writeWorkspaceFile(path, body)
-                    .onSuccess { trace.append("已写入：$it\n") }
-                    .onFailure { trace.append("写入失败：$path - ${it.message}\n") }
+            val trace = StringBuilder("确认执行动作\n")
+            writePayloads.forEach { action ->
+                writeWorkspaceFile(action.path, action.body)
+                    .onSuccess { trace.append("已写入/修改：$it\n") }
+                    .onFailure { trace.append("写入失败：${action.path} - ${it.message}\n") }
+            }
+            deletePayloads.forEach { path ->
+                deleteWorkspaceFile(path)
+                    .onSuccess { trace.append("已删除：$it\n") }
+                    .onFailure { trace.append("删除失败：$path - ${it.message}\n") }
+            }
+            downloadPayloads.forEach { action ->
+                downloadWorkspaceFile(action.url, action.path)
+                    .onSuccess { trace.append("已下载：${action.url} -> $it\n") }
+                    .onFailure { trace.append("下载失败：${action.url} - ${it.message}\n") }
+            }
+            skillPayloads.forEach { skill ->
+                runCatching { skillStore.upsertSkill(skill) }
+                    .onSuccess { trace.append("已安装 Skill：${skill.name}\n") }
+                    .onFailure { trace.append("安装 Skill 失败：${skill.name} - ${it.message}\n") }
             }
             val updatedReasoning = buildString {
                 append(pendingWorkspaceAssistantReasoning)
@@ -567,12 +710,20 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun confirmWorkspaceWrites() {
+        confirmPendingActions()
+    }
+
     fun cancelWorkspaceWrites() {
         clearPendingWorkspaceWrites()
     }
 
     fun toggleNetworkEnabled() {
         viewModelScope.launch { prefsManager.setShowSearch(!_uiState.value.networkEnabled) }
+    }
+
+    fun toggleReasoningEnabled() {
+        viewModelScope.launch { prefsManager.setShowReasoning(!_uiState.value.showReasoning) }
     }
 
     fun deleteMessage(messageId: Long) {
@@ -603,6 +754,7 @@ class ChatViewModel @Inject constructor(
     ): NetworkPlan {
         val localPlan = localNetworkPlan(userText)
         if (userText.trim().length < 3) return NetworkPlan(false, emptyList(), "问题太短。")
+        if (!localPlan.shouldSearch) return localPlan
 
         val plannerSystem = """
             你是基米说的联网决策器。判断回答用户问题是否需要实时互联网。
@@ -646,15 +798,21 @@ class ChatViewModel @Inject constructor(
     private fun localNetworkPlan(text: String): NetworkPlan {
         val q = text.trim()
         val lower = q.lowercase()
-        val need = listOf(
+        val explicitRealtime = listOf(
             "上网", "联网", "搜索", "搜一下", "查一下", "最新", "今天", "昨天",
             "什么时候", "开源", "新闻", "价格", "官网", "网页", "http://", "https://",
-            "github", "release", "current", "latest", "today"
+            "github", "release", "current", "latest", "today", "现在", "仓库", "repo"
         ).any { it in lower }
+        val skillOrDownloadNeedsWeb = listOf(
+            "skill", "skills", "插件", "claudecode", "claude code", "opencode", "下载", "安装"
+        ).any { it in lower } && listOf(
+            "http://", "https://", "github", "仓库", "repo", "搜索", "搜一下", "查一下"
+        ).any { it in lower }
+        val need = explicitRealtime || skillOrDownloadNeedsWeb
         return if (need) {
             NetworkPlan(true, listOf(q.take(80)), "问题包含实时/网页/搜索意图。")
         } else {
-            NetworkPlan(false, emptyList(), "问题不需要实时资料。")
+            NetworkPlan(false, emptyList(), "未发现明确联网意图。")
         }
     }
 
@@ -698,50 +856,156 @@ class ChatViewModel @Inject constructor(
 
     private fun clearPendingWorkspaceWrites() {
         pendingWorkspaceWritePayloads = emptyList()
+        pendingWorkspaceDeletePayloads = emptyList()
+        pendingWorkspaceDownloadPayloads = emptyList()
+        pendingSkillInstallPayloads = emptyList()
         pendingWorkspaceAssistantId = null
         pendingWorkspaceAssistantContent = ""
         pendingWorkspaceAssistantReasoning = ""
         _uiState.update {
             it.copy(
                 pendingWorkspaceWrites = emptyList(),
+                pendingWorkspaceDeletes = emptyList(),
+                pendingWorkspaceDownloads = emptyList(),
+                pendingSkillInstalls = emptyList(),
                 workspaceWriteNotice = ""
             )
         }
     }
 
-    private suspend fun applyWorkspaceWritesFromResponse(content: String, assistantId: Long): Pair<String, String> {
-        val regex = Regex("""<workspace_write\s+path=["']([^"']+)["']\s*>([\s\S]*?)</workspace_write>""")
-        val matches = regex.findAll(content).toList()
-        if (matches.isEmpty()) {
+    private fun hasPendingActions(): Boolean =
+        pendingWorkspaceWritePayloads.isNotEmpty() ||
+            pendingWorkspaceDeletePayloads.isNotEmpty() ||
+            pendingWorkspaceDownloadPayloads.isNotEmpty() ||
+            pendingSkillInstallPayloads.isNotEmpty()
+
+    private fun publishPendingActions() {
+        val total = pendingWorkspaceWritePayloads.size +
+            pendingWorkspaceDeletePayloads.size +
+            pendingWorkspaceDownloadPayloads.size +
+            pendingSkillInstallPayloads.size
+        _uiState.update {
+            it.copy(
+                pendingWorkspaceWrites = pendingWorkspaceWritePayloads.map { action ->
+                    WorkspaceWritePreview(path = action.path, preview = action.body.lineSequence().take(3).joinToString(" ").take(120))
+                },
+                pendingWorkspaceDeletes = pendingWorkspaceDeletePayloads.map { WorkspaceDeletePreview(it) },
+                pendingWorkspaceDownloads = pendingWorkspaceDownloadPayloads.map {
+                    WorkspaceDownloadPreview(url = it.url, path = it.path, estimatedSizeBytes = it.estimatedSizeBytes)
+                },
+                pendingSkillInstalls = pendingSkillInstallPayloads.map {
+                    SkillInstallPreview(
+                        name = it.name,
+                        description = it.description,
+                        sourceUrl = it.sourceUrl,
+                        promptPreview = it.systemPrompt.lineSequence().take(3).joinToString(" ").take(140)
+                    )
+                },
+                workspaceWriteNotice = "检测到 $total 个需要确认的动作"
+            )
+        }
+    }
+
+    private suspend fun applyAssistantActionsFromResponse(content: String, assistantId: Long): Pair<String, String> {
+        val parsed = parseAssistantActions(content)
+        if (parsed.writes.isEmpty() && parsed.deletes.isEmpty() && parsed.downloads.isEmpty() && parsed.skills.isEmpty()) {
             clearPendingWorkspaceWrites()
             return content to ""
         }
 
-        val trace = StringBuilder("工作目录写入\n")
-        pendingWorkspaceWritePayloads = matches.map { match ->
-            val path = match.groupValues[1]
-            val body = match.groupValues[2].trim('\n', '\r')
-            path to body
-        }
+        pendingWorkspaceWritePayloads = parsed.writes
+        pendingWorkspaceDeletePayloads = parsed.deletes
+        pendingWorkspaceDownloadPayloads = parsed.downloads
+        pendingSkillInstallPayloads = parsed.skills
         pendingWorkspaceAssistantId = assistantId
-        pendingWorkspaceAssistantContent = regex.replace(content, "").trim()
+        pendingWorkspaceAssistantContent = parsed.cleanContent
         pendingWorkspaceAssistantReasoning = ""
-        matches.forEach { match ->
-            val path = match.groupValues[1]
-            val body = match.groupValues[2].trim('\n', '\r')
-            trace.append("待确认：$path\n")
-        }
-        val clean = regex.replace(content, "").trim()
-        _uiState.update {
-            it.copy(
-                pendingWorkspaceWrites = pendingWorkspaceWritePayloads.map { (path, body) ->
-                    WorkspaceWritePreview(path = path, preview = body.lineSequence().take(3).joinToString(" ").take(120))
-                },
-                workspaceWriteNotice = "检测到 ${pendingWorkspaceWritePayloads.size} 个写入请求，等待确认"
-            )
-        }
-        return clean to trace.toString().trim()
+        publishPendingActions()
+        return parsed.cleanContent to parsed.traceText
     }
+
+    private suspend fun parseAssistantActions(content: String): ParsedAssistantActions {
+        var clean = content
+        val trace = StringBuilder("待确认动作\n")
+        val writes = mutableListOf<WorkspaceWriteAction>()
+        val deletes = mutableListOf<String>()
+        val downloads = mutableListOf<WorkspaceDownloadAction>()
+        val skills = mutableListOf<KimiSkill>()
+
+        val writeRegex = Regex("""<workspace_write\s+([^>]+)>([\s\S]*?)</workspace_write>""")
+        writeRegex.findAll(content).forEach { match ->
+            val attrs = parseAttributes(match.groupValues[1])
+            val path = attrs["path"].orEmpty()
+            val body = match.groupValues[2].trim('\n', '\r')
+            if (path.isNotBlank() && body.isNotBlank()) {
+                writes += WorkspaceWriteAction(path, body)
+                trace.append("写入/修改：$path\n")
+            }
+        }
+        clean = writeRegex.replace(clean, "").trim()
+
+        val deleteRegex = Regex("""<workspace_delete\s+([^>]*?)(?:/\s*>|>\s*</workspace_delete>)""")
+        deleteRegex.findAll(content).forEach { match ->
+            val path = parseAttributes(match.groupValues[1])["path"].orEmpty()
+            if (path.isNotBlank()) {
+                deletes += path
+                trace.append("删除：$path\n")
+            }
+        }
+        clean = deleteRegex.replace(clean, "").trim()
+
+        val downloadRegex = Regex("""<workspace_download\s+([^>]*?)(?:/\s*>|>\s*</workspace_download>)""")
+        downloadRegex.findAll(content).forEach { match ->
+            val attrs = parseAttributes(match.groupValues[1])
+            val url = attrs["url"].orEmpty()
+            val path = attrs["path"].orEmpty()
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                val estimated = estimateDownloadSize(url)
+                downloads += WorkspaceDownloadAction(url = url, path = path.ifBlank { url.substringAfterLast('/').ifBlank { "download.bin" } }, estimatedSizeBytes = estimated)
+                trace.append("下载：$url -> ${path.ifBlank { "download.bin" }}（估算 ${formatBytes(estimated)}）\n")
+            }
+        }
+        clean = downloadRegex.replace(clean, "").trim()
+
+        val skillRegex = Regex("""<skill_install\s+([^>]+)>([\s\S]*?)</skill_install>""")
+        skillRegex.findAll(content).forEach { match ->
+            val attrs = parseAttributes(match.groupValues[1])
+            val prompt = match.groupValues[2].trim()
+            val name = attrs["name"].orEmpty().ifBlank { "自定义 Skill" }
+            if (prompt.isNotBlank()) {
+                val skill = KimiSkill(
+                    id = name,
+                    name = name,
+                    description = attrs["description"].orEmpty().ifBlank { "模型申请安装的 Skill" },
+                    keywords = attrs["keywords"].orEmpty()
+                        .split(',', '，', ';', '；')
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() },
+                    systemPrompt = prompt,
+                    sourceUrl = attrs["source_url"].orEmpty().ifBlank { attrs["source"].orEmpty() },
+                    enabled = true,
+                    builtIn = false
+                )
+                skills += skillStore.parseInstallText(json.encodeToString(skill), skill.sourceUrl)
+                trace.append("安装 Skill：${skill.name}\n")
+            }
+        }
+        clean = skillRegex.replace(clean, "").trim()
+
+        return ParsedAssistantActions(
+            cleanContent = clean,
+            traceText = trace.toString().trim(),
+            writes = writes,
+            deletes = deletes,
+            downloads = downloads,
+            skills = skills
+        )
+    }
+
+    private fun parseAttributes(raw: String): Map<String, String> =
+        Regex("""([A-Za-z_][\w-]*)\s*=\s*["']([^"']*)["']""")
+            .findAll(raw)
+            .associate { it.groupValues[1] to it.groupValues[2] }
 
     private fun workspaceLabel(): String =
         _uiState.value.workspaceUri.ifBlank { ensurePrivateWorkspace().absolutePath }
@@ -817,6 +1081,120 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    private fun deleteWorkspaceFile(path: String): Result<String> = runCatching {
+        val safe = safeWorkspacePath(path)
+        val uri = _uiState.value.workspaceUri
+        if (uri.isBlank()) {
+            val root = ensurePrivateWorkspace().canonicalFile
+            val file = File(root, safe).canonicalFile
+            require(file.path.startsWith(root.path)) { "越界路径被拒绝" }
+            require(file.exists()) { "文件不存在" }
+            if (file.isDirectory) file.deleteRecursively() else file.delete()
+            safe
+        } else {
+            val tree = Uri.parse(uri)
+            val fileUri = findSafDocument(tree, safe) ?: error("文件不存在")
+            DocumentsContract.deleteDocument(context.contentResolver, fileUri)
+            safe
+        }
+    }
+
+    private fun downloadWorkspaceFile(url: String, path: String): Result<String> = runCatching {
+        require(url.startsWith("http://") || url.startsWith("https://")) { "只允许 http/https 下载" }
+        val safe = safeWorkspacePath(path.ifBlank { url.substringAfterLast('/').ifBlank { "download.bin" } })
+        val response = downloadClient.newCall(webRequest(url).build()).execute()
+        response.use { resp ->
+            require(resp.isSuccessful) { "HTTP ${resp.code}" }
+            val body = resp.body ?: error("空响应")
+            val uri = _uiState.value.workspaceUri
+            if (uri.isBlank()) {
+                val root = ensurePrivateWorkspace().canonicalFile
+                val file = File(root, safe).canonicalFile
+                require(file.path.startsWith(root.path)) { "越界路径被拒绝" }
+                file.parentFile?.mkdirs()
+                body.byteStream().use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                }
+                file.relativeTo(root).path
+            } else {
+                val tree = Uri.parse(uri)
+                val fileUri = createSafDocument(tree, safe, guessMimeType(safe))
+                body.byteStream().use { input ->
+                    context.contentResolver.openOutputStream(fileUri, "wt")?.use { output ->
+                        input.copyTo(output)
+                    } ?: error("无法打开输出流")
+                }
+                safe
+            }
+        }
+    }
+
+    private suspend fun estimateDownloadSize(url: String): Long? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .head()
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 15; KimiShuo) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36")
+                .build()
+            webClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                resp.header("Content-Length")?.toLongOrNull()
+            }
+        }.getOrNull()
+    }
+
+    private fun formatBytes(bytes: Long?): String {
+        if (bytes == null || bytes < 0) return "未知大小"
+        val units = listOf("B", "KB", "MB", "GB")
+        var value = bytes.toDouble()
+        var unit = 0
+        while (value >= 1024 && unit < units.lastIndex) {
+            value /= 1024
+            unit += 1
+        }
+        return if (unit == 0) "${bytes}B" else String.format(Locale.US, "%.1f%s", value, units[unit])
+    }
+
+    private fun guessMimeType(path: String): String =
+        URLConnection.guessContentTypeFromName(path) ?: "application/octet-stream"
+
+    private suspend fun maybeDirectDownloadAction(text: String): WorkspaceDownloadAction? {
+        val lower = text.lowercase()
+        if (!listOf("下载", "保存", "download").any { it in lower }) return null
+        val url = extractUrls(text).firstOrNull() ?: return null
+        val fileName = url.substringBefore('?')
+            .substringAfterLast('/')
+            .takeIf { it.isNotBlank() && "." in it }
+            ?: "download-${System.currentTimeMillis()}.bin"
+        val path = Regex("""(?:到|保存为|save as)\s*([^\s，。]+)""", RegexOption.IGNORE_CASE)
+            .find(text)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.startsWith("http") }
+            ?: "downloads/$fileName"
+        return WorkspaceDownloadAction(url = url, path = path, estimatedSizeBytes = estimateDownloadSize(url))
+    }
+
+    private suspend fun maybeDirectSkillInstallActions(text: String): List<KimiSkill>? {
+        val lower = text.lowercase()
+        val asksSkillInstall = listOf("skill", "skills", "插件", "claudecode", "claude code", "opencode")
+            .any { it in lower } && listOf("安装", "导入", "添加", "install", "add").any { it in lower }
+        if (!asksSkillInstall) return null
+        val url = extractUrls(text).firstOrNull() ?: return null
+        return withTimeoutOrNull(14_000) {
+            withContext(Dispatchers.IO) {
+                fetchSkillTextsForChat(url)
+                    .mapNotNull { (raw, source) ->
+                        runCatching { skillStore.parseInstallText(raw, source) }.getOrNull()
+                    }
+                    .distinctBy { it.id }
+                    .take(MAX_DIRECT_SKILLS)
+                    .takeIf { it.isNotEmpty() }
+            }
+        }
+    }
+
     private fun listSafFiles(uriString: String): String = runCatching {
         val treeUri = Uri.parse(uriString)
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -863,7 +1241,7 @@ class ChatViewModel @Inject constructor(
         return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
     }
 
-    private fun createSafDocument(treeUri: Uri, path: String): Uri {
+    private fun createSafDocument(treeUri: Uri, path: String, mimeType: String = "text/plain"): Uri {
         var parentId = DocumentsContract.getTreeDocumentId(treeUri)
         val parts = safeWorkspacePath(path).split('/')
         parts.dropLast(1).forEach { dir ->
@@ -883,7 +1261,7 @@ class ChatViewModel @Inject constructor(
         val fileName = parts.last()
         findSafDocument(treeUri, path)?.let { return it }
         val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
-        return DocumentsContract.createDocument(context.contentResolver, parentUri, "text/plain", fileName)
+        return DocumentsContract.createDocument(context.contentResolver, parentUri, mimeType, fileName)
             ?: error("无法创建文件 $fileName")
     }
 
@@ -914,7 +1292,7 @@ class ChatViewModel @Inject constructor(
         runCatching {
             val instantUrl = "https://api.duckduckgo.com/?q=$encoded&format=json&no_html=1&skip_disambig=1"
             val req = webRequest(instantUrl).build()
-            client.newCall(req).execute().use { resp ->
+            webClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val body = resp.body?.string().orEmpty()
                 val obj = json.parseToJsonElement(body).jsonObject
@@ -956,8 +1334,10 @@ class ChatViewModel @Inject constructor(
             .onSuccess { it.forEach(::addSource) }
             .onFailure { failures += "Baidu: ${failureLabel(it)}" }
 
-        val selected = sources.values.take(5).map { src ->
-            val pageText = fetchPageText(src.url)
+        val directUrls = extractUrls(q).toSet()
+        val selected = sources.values.take(4).mapIndexed { index, src ->
+            val shouldReadPage = index < 2 || src.url in directUrls
+            val pageText = if (shouldReadPage) fetchPageText(src.url) else ""
             when {
                 pageText.isNotBlank() -> src.copy(
                     snippet = buildString {
@@ -1017,7 +1397,7 @@ class ChatViewModel @Inject constructor(
     private fun searchDuckDuckGoHtml(encodedQuery: String): List<WebSource> {
         val url = "https://duckduckgo.com/html/?q=$encodedQuery"
         val req = webRequest(url).build()
-        client.newCall(req).execute().use { resp ->
+        webClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val html = resp.body?.string().orEmpty()
             val linkRegex = Regex("""<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>""")
@@ -1031,7 +1411,7 @@ class ChatViewModel @Inject constructor(
 
     private fun searchDuckDuckGoLite(encodedQuery: String): List<WebSource> {
         val req = webRequest("https://lite.duckduckgo.com/lite/?q=$encodedQuery").build()
-        client.newCall(req).execute().use { resp ->
+        webClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val html = resp.body?.string().orEmpty()
             val linkRegex = Regex("""<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)</a>""")
@@ -1049,7 +1429,7 @@ class ChatViewModel @Inject constructor(
         val req = webRequest("https://api.pearktrue.cn/api/universalsearch/?search=$encodedQuery&page=1")
             .header("Accept", "application/json,*/*;q=0.8")
             .build()
-        client.newCall(req).execute().use { resp ->
+        webClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val body = resp.body?.string().orEmpty()
             val obj = json.parseToJsonElement(body).jsonObject
@@ -1070,7 +1450,7 @@ class ChatViewModel @Inject constructor(
 
     private fun searchBingHtml(encodedQuery: String): List<WebSource> {
         val req = webRequest("https://www.bing.com/search?q=$encodedQuery").build()
-        client.newCall(req).execute().use { resp ->
+        webClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val html = resp.body?.string().orEmpty()
             val itemRegex = Regex("""<li class="b_algo"[\s\S]*?<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)</a>[\s\S]*?(?:<p[^>]*>([\s\S]*?)</p>)?""")
@@ -1085,7 +1465,7 @@ class ChatViewModel @Inject constructor(
 
     private fun searchBaiduHtml(encodedQuery: String): List<WebSource> {
         val req = webRequest("https://www.baidu.com/s?wd=$encodedQuery").build()
-        client.newCall(req).execute().use { resp ->
+        webClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             val html = resp.body?.string().orEmpty()
             val linkRegex = Regex("""<h3[^>]*class="[^"]*(?:t|c-title)[^"]*"[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)</a>""")
@@ -1099,7 +1479,7 @@ class ChatViewModel @Inject constructor(
 
     private fun fetchPageText(url: String): String = runCatching {
         val req = webRequest(url).build()
-        client.newCall(req).execute().use { resp ->
+        webClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@runCatching fetchViaJinaReader(url)
             val body = resp.body?.string().orEmpty().take(120_000)
             stripHtml(body).replace("\\s+".toRegex(), " ").trim()
@@ -1111,7 +1491,7 @@ class ChatViewModel @Inject constructor(
         else if (url.startsWith("http://")) "https://r.jina.ai/http://${url.removePrefix("http://")}"
         else ""
         if (readerUrl.isBlank()) return@runCatching ""
-        client.newCall(webRequest(readerUrl).build()).execute().use { resp ->
+        webClient.newCall(webRequest(readerUrl).build()).execute().use { resp ->
             if (!resp.isSuccessful) return@use ""
             resp.body?.string().orEmpty().take(16_000).trim()
         }
@@ -1124,6 +1504,99 @@ class ChatViewModel @Inject constructor(
             .distinct()
             .take(5)
             .toList()
+
+    private fun fetchSkillTextsForChat(url: String): List<Pair<String, String>> {
+        githubRawCandidatesForChat(url).forEach { candidate ->
+            runCatching { downloadSkillTextForChat(candidate) }.getOrNull()?.let { return listOf(it to candidate) }
+        }
+        val repo = parseGithubRepoForChat(url)
+        if (repo != null) {
+            val discovered = discoverGithubSkillFilesForChat(repo.owner, repo.repo, repo.branch, repo.path)
+            if (discovered.isNotEmpty()) {
+                return discovered.take(MAX_DIRECT_SKILLS).mapNotNull { rawUrl ->
+                    runCatching { downloadSkillTextForChat(rawUrl) to rawUrl }.getOrNull()
+                }
+            }
+        }
+        return listOf(downloadSkillTextForChat(url) to url)
+    }
+
+    private fun downloadSkillTextForChat(url: String): String {
+        val req = webRequest(url)
+            .header("Accept", "text/plain,application/json,*/*;q=0.8")
+            .build()
+        webClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            val body = resp.body ?: error("空响应")
+            if (body.contentLength() > MAX_SKILL_DOWNLOAD_BYTES) error("Skill 文件超过 512KB")
+            return body.string().take(MAX_SKILL_DOWNLOAD_BYTES.toInt())
+        }
+    }
+
+    private data class GithubRepoRef(val owner: String, val repo: String, val branch: String?, val path: String)
+
+    private fun parseGithubRepoForChat(url: String): GithubRepoRef? {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+        if (uri.host != "github.com") return null
+        val parts = uri.path.trim('/').split('/').filter { it.isNotBlank() }
+        if (parts.size < 2) return null
+        val owner = parts[0]
+        val repo = parts[1].removeSuffix(".git")
+        if (parts.size >= 5 && parts[2] in setOf("tree", "blob")) {
+            return GithubRepoRef(owner, repo, parts[3], parts.drop(4).joinToString("/"))
+        }
+        return GithubRepoRef(owner, repo, null, "")
+    }
+
+    private fun githubRawCandidatesForChat(url: String): List<String> {
+        if ("raw.githubusercontent.com" in url) return listOf(url)
+        val repo = parseGithubRepoForChat(url) ?: return emptyList()
+        val path = repo.path.trim('/')
+        val branches = listOfNotNull(repo.branch) + listOf("main", "master")
+        return branches.flatMap { branch ->
+            when {
+                path.endsWith("SKILL.md", ignoreCase = true) ->
+                    listOf("https://raw.githubusercontent.com/${repo.owner}/${repo.repo}/$branch/$path")
+                path.isNotBlank() ->
+                    listOf(
+                        "https://raw.githubusercontent.com/${repo.owner}/${repo.repo}/$branch/$path/SKILL.md",
+                        "https://raw.githubusercontent.com/${repo.owner}/${repo.repo}/$branch/$path/skill.md"
+                    )
+                else ->
+                    listOf(
+                        "https://raw.githubusercontent.com/${repo.owner}/${repo.repo}/$branch/SKILL.md",
+                        "https://raw.githubusercontent.com/${repo.owner}/${repo.repo}/$branch/skill.md"
+                    )
+            }
+        }.distinct()
+    }
+
+    private fun discoverGithubSkillFilesForChat(owner: String, repo: String, preferredBranch: String?, pathPrefix: String): List<String> {
+        val branches = listOfNotNull(preferredBranch) + listOf("main", "master")
+        branches.forEach { branch ->
+            val req = webRequest("https://api.github.com/repos/$owner/$repo/git/trees/$branch?recursive=1")
+                .header("Accept", "application/vnd.github+json")
+                .build()
+            val paths = runCatching {
+                webClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching emptyList<String>()
+                    val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                    obj["tree"]?.jsonArray?.mapNotNull { item ->
+                        val entry = item.jsonObject
+                        val type = entry["type"]?.jsonPrimitive?.content.orEmpty()
+                        val path = entry["path"]?.jsonPrimitive?.content.orEmpty()
+                        if (type == "blob" && path.endsWith("SKILL.md", ignoreCase = true)) path else null
+                    }.orEmpty()
+                }
+            }.getOrDefault(emptyList())
+            val prefix = pathPrefix.trim('/').takeIf { it.isNotBlank() }
+            val filtered = paths.filter { prefix == null || it.startsWith("$prefix/") || it == prefix }
+            if (filtered.isNotEmpty()) {
+                return filtered.map { "https://raw.githubusercontent.com/$owner/$repo/$branch/$it" }
+            }
+        }
+        return emptyList()
+    }
 
     private fun failureLabel(t: Throwable): String {
         val msg = t.message?.takeIf { it.isNotBlank() }

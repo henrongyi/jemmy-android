@@ -38,8 +38,11 @@ class PreferencesManager @Inject constructor(@ApplicationContext context: Contex
     val showMemory: Flow<Boolean> = prefs.data.map { it[SHOW_MEMORY] ?: true }
     val showExport: Flow<Boolean> = prefs.data.map { it[SHOW_EXPORT] ?: true }
     val showSearch: Flow<Boolean> = prefs.data.map { it[SHOW_SEARCH] ?: true }
+    val showReasoning: Flow<Boolean> = prefs.data.map { it[SHOW_REASONING] ?: true }
     val globalInstruction: Flow<String> = prefs.data.map { it[GLOBAL_INSTRUCTION] ?: "" }
     val workspaceUri: Flow<String> = prefs.data.map { it[WORKSPACE_URI] ?: "" }
+    val installedSkillsJson: Flow<String> = prefs.data.map { it[INSTALLED_SKILLS_JSON] ?: "[]" }
+    val disabledBuiltInSkillIdsJson: Flow<String> = prefs.data.map { it[DISABLED_BUILT_IN_SKILL_IDS_JSON] ?: "[]" }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         prefs.edit { it[THEME_MODE] = mode.name }
@@ -53,8 +56,11 @@ class PreferencesManager @Inject constructor(@ApplicationContext context: Contex
     suspend fun setShowMemory(value: Boolean) { prefs.edit { it[SHOW_MEMORY] = value } }
     suspend fun setShowExport(value: Boolean) { prefs.edit { it[SHOW_EXPORT] = value } }
     suspend fun setShowSearch(value: Boolean) { prefs.edit { it[SHOW_SEARCH] = value } }
+    suspend fun setShowReasoning(value: Boolean) { prefs.edit { it[SHOW_REASONING] = value } }
     suspend fun setGlobalInstruction(value: String) { prefs.edit { it[GLOBAL_INSTRUCTION] = value } }
     suspend fun setWorkspaceUri(value: String) { prefs.edit { it[WORKSPACE_URI] = value } }
+    suspend fun setInstalledSkillsJson(value: String) { prefs.edit { it[INSTALLED_SKILLS_JSON] = value } }
+    suspend fun setDisabledBuiltInSkillIdsJson(value: String) { prefs.edit { it[DISABLED_BUILT_IN_SKILL_IDS_JSON] = value } }
 
     companion object {
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -65,7 +71,10 @@ class PreferencesManager @Inject constructor(@ApplicationContext context: Contex
         val SHOW_MEMORY = booleanPreferencesKey("feature_memory")
         val SHOW_EXPORT = booleanPreferencesKey("feature_export")
         val SHOW_SEARCH = booleanPreferencesKey("feature_search")
+        val SHOW_REASONING = booleanPreferencesKey("feature_reasoning")
         val GLOBAL_INSTRUCTION = stringPreferencesKey("global_instruction")
         val WORKSPACE_URI = stringPreferencesKey("workspace_uri")
+        val INSTALLED_SKILLS_JSON = stringPreferencesKey("installed_skills_json")
+        val DISABLED_BUILT_IN_SKILL_IDS_JSON = stringPreferencesKey("disabled_builtin_skill_ids_json")
     }
 }

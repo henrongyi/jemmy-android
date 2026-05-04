@@ -57,7 +57,17 @@ class HomeViewModel @Inject constructor(
                         }
                         models.add(QuickModelOption(entity.provider, entity.modelId, display))
                     }
-                models.distinctBy { "${it.provider}:${it.modelId}" }.take(24) to (defaultProvider to defaultModel)
+                val distinct = models.distinctBy { "${it.provider}:${it.modelId}" }
+                val preferred = distinct.firstOrNull {
+                    it.provider == defaultProvider && it.modelId == defaultModel
+                }
+                val firstPage = distinct.take(24)
+                val quick = if (preferred != null && firstPage.none { it.provider == preferred.provider && it.modelId == preferred.modelId }) {
+                    (listOf(preferred) + firstPage).distinctBy { "${it.provider}:${it.modelId}" }.take(24)
+                } else {
+                    firstPage
+                }
+                quick to (defaultProvider to defaultModel)
             }.collect { (models, preferred) ->
                 val selected = _state.value.selectedModel
                 val preferredModel = models.firstOrNull {

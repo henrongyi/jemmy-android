@@ -65,10 +65,19 @@ class AnthropicProvider @Inject constructor(
         val call = client.newCall(httpRequest)
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: java.io.IOException) {
+                if (call.isCanceled()) {
+                    close()
+                    return
+                }
                 trySend(StreamEvent.Error("网络错误: ${e.localizedMessage}"))
                 close()
             }
             override fun onResponse(call: Call, response: okhttp3.Response) {
+                if (call.isCanceled()) {
+                    response.close()
+                    close()
+                    return
+                }
                 if (!response.isSuccessful) {
                     val errorBody = response.body?.string()?.take(500) ?: "未知错误"
                     response.body?.close()
@@ -105,6 +114,7 @@ class AnthropicProvider @Inject constructor(
 
                     var line = reader.readLine()
                     while (!done && line != null) {
+                        if (call.isCanceled()) return
                         val trimmed = line.trim()
                         when {
                             trimmed.isEmpty() -> dispatch()

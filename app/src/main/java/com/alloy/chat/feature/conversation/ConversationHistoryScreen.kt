@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -142,16 +141,15 @@ fun ConversationHistoryScreen(
                     modifier = Modifier.size(48.dp),
                     onClick = {
                         if (manageMode) viewModel.toggleManageMode()
-                        else onMenuClick?.invoke() ?: onBack()
+                        else onBack()
                     }
                 ) {
                     Icon(
-                        if (manageMode) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Menu,
+                        Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = null,
                         modifier = Modifier.size(24.dp)
                     )
                 }
-                Spacer(Modifier.weight(1f))
                 if (manageMode) {
                     IconButton(modifier = Modifier.size(48.dp), onClick = { folderDialog = true }, enabled = selectedIds.isNotEmpty()) {
                         Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(24.dp))
@@ -172,6 +170,7 @@ fun ConversationHistoryScreen(
                         Icon(Icons.Default.Checklist, null, modifier = Modifier.size(24.dp))
                     }
                 }
+                Spacer(Modifier.weight(1f))
             }
 
             Spacer(Modifier.height(18.dp))

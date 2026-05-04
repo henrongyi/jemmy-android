@@ -133,10 +133,19 @@ class OpenAiCompatibleProvider @Inject constructor(
                 activeCall = call
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: java.io.IOException) {
+                        if (call.isCanceled()) {
+                            close()
+                            return
+                        }
                         tryEndpoint(index + 1, compact)
                     }
 
                     override fun onResponse(call: Call, response: okhttp3.Response) {
+                        if (call.isCanceled()) {
+                            response.close()
+                            close()
+                            return
+                        }
                         response.use {
                             if (!it.isSuccessful) {
                                 tryEndpoint(index + 1, compact)
@@ -186,10 +195,19 @@ class OpenAiCompatibleProvider @Inject constructor(
                 activeCall = call
                 call.enqueue(object : Callback {
                     override fun onFailure(call: Call, e: java.io.IOException) {
+                        if (call.isCanceled()) {
+                            close()
+                            return
+                        }
                         tryEndpoint(index + 1, compact)
                     }
 
                     override fun onResponse(call: Call, response: okhttp3.Response) {
+                        if (call.isCanceled()) {
+                            response.close()
+                            close()
+                            return
+                        }
                         response.use {
                             if (!it.isSuccessful) {
                                 tryEndpoint(index + 1, compact)
@@ -238,10 +256,19 @@ class OpenAiCompatibleProvider @Inject constructor(
             activeCall = call
             call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: java.io.IOException) {
+                if (call.isCanceled()) {
+                    close()
+                    return
+                }
                 enqueueEndpoint(index + 1, humanNetworkError(e), compact)
             }
 
             override fun onResponse(call: Call, response: okhttp3.Response) {
+                if (call.isCanceled()) {
+                    response.close()
+                    close()
+                    return
+                }
                 if (!response.isSuccessful) {
                     val errorBody = response.body?.string() ?: "未知错误"
                     response.body?.close()

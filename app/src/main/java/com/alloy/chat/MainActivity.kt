@@ -1,11 +1,18 @@
 package com.alloy.chat
 
+import android.app.Activity
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,8 +24,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
@@ -31,6 +42,7 @@ import com.alloy.chat.feature.conversation.ConversationHistoryScreen
 import com.alloy.chat.feature.home.HomeScreen
 import com.alloy.chat.feature.settings.ProviderDetailScreen
 import com.alloy.chat.feature.settings.ProviderListScreen
+import com.alloy.chat.feature.settings.SkillSettingsScreen
 import com.alloy.chat.feature.settings.SettingsScreen
 import com.alloy.chat.ui.navigation.Routes
 import com.alloy.chat.ui.theme.AlloyTheme
@@ -62,6 +74,14 @@ fun AlloyMain() {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     val convListVM: ConversationListViewModel = hiltViewModel()
+    val pageTransition = tween<IntOffset>(durationMillis = 280, easing = FastOutSlowInEasing)
+    val fadeTransition = tween<Float>(durationMillis = 180, easing = FastOutSlowInEasing)
+    val bgColor = MaterialTheme.colorScheme.background
+    val context = LocalContext.current
+    val activity = context as? Activity
+    SideEffect {
+        activity?.window?.setBackgroundDrawable(ColorDrawable(bgColor.toArgb()))
+    }
 
     fun navigateRoot(route: String) {
         navController.navigate(route) {
@@ -78,16 +98,41 @@ fun AlloyMain() {
         route?.startsWith("conversation/") == true || route == Routes.CONVERSATION -> 1
         route == Routes.SETTINGS -> 2
         route == Routes.PROVIDER_LIST || route?.startsWith("provider_detail/") == true -> 3
+        route == Routes.SKILLS -> 3
         else -> 1
     }
 
+    fun isForward(initial: NavBackStackEntry, target: NavBackStackEntry): Boolean =
+        routeOrder(target.destination.route) >= routeOrder(initial.destination.route)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         NavHost(
             navController = navController,
             startDestination = Routes.BOOT,
-            enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None },
-            popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None }
+            enterTransition = {
+                val forward = isForward(initialState, targetState)
+                slideInHorizontally(pageTransition) { width -> if (forward) width else -width / 3 } +
+                    fadeIn(fadeTransition)
+            },
+            exitTransition = {
+                val forward = isForward(initialState, targetState)
+                slideOutHorizontally(pageTransition) { width -> if (forward) -width / 3 else width } +
+                    fadeOut(fadeTransition)
+            },
+            popEnterTransition = {
+                val forward = isForward(initialState, targetState)
+                slideInHorizontally(pageTransition) { width -> if (forward) width else -width / 3 } +
+                    fadeIn(fadeTransition)
+            },
+            popExitTransition = {
+                val forward = isForward(initialState, targetState)
+                slideOutHorizontally(pageTransition) { width -> if (forward) -width / 3 else width } +
+                    fadeOut(fadeTransition)
+            }
         ) {
             composable(Routes.BOOT) {
                 LaunchedEffect(Unit) {
@@ -166,8 +211,12 @@ fun AlloyMain() {
                     onBack = {
                         if (!navController.popBackStack()) navigateRoot(Routes.HOME)
                     },
-                    onOpenProviders = { navController.navigate(Routes.PROVIDER_LIST) }
+                    onOpenProviders = { navController.navigate(Routes.PROVIDER_LIST) },
+                    onOpenSkills = { navController.navigate(Routes.SKILLS) }
                 )
+            }
+            composable(Routes.SKILLS) {
+                SkillSettingsScreen(onBack = { navController.popBackStack() })
             }
             composable(Routes.PROVIDER_LIST) {
                 ProviderListScreen(
@@ -186,4 +235,5 @@ fun AlloyMain() {
                 ProviderDetailScreen(providerId = pid, onBack = { navController.popBackStack() })
             }
         }
+    }
 }

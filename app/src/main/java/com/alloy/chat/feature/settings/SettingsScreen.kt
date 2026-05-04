@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Api
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
@@ -69,9 +70,11 @@ import com.alloy.chat.core.datastore.ThemePalette
 fun SettingsScreen(
     onBack: () -> Unit,
     onOpenProviders: () -> Unit,
+    onOpenSkills: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val showSearch by viewModel.showSearch.collectAsState()
+    val showReasoning by viewModel.showReasoning.collectAsState()
     val themeMode by viewModel.themeMode.collectAsState()
     val themePalette by viewModel.themePalette.collectAsState()
     val globalInstruction by viewModel.globalInstruction.collectAsState()
@@ -225,7 +228,7 @@ fun SettingsScreen(
                     }, label = { Text("切换") })
                 }
             }
-            item { SettingsListRow(Icons.Default.TextFields, "字体", "HarmonyOS Sans SC") {} }
+            item { SettingsListRow(Icons.Default.TextFields, "字体", "Noto Sans CJK SC (OFL-1.1)") {} }
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
@@ -239,7 +242,21 @@ fun SettingsScreen(
                     Switch(checked = showSearch, onCheckedChange = { viewModel.setFeature("search", it) })
                 }
             }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Bolt, null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text("思考显示", style = MaterialTheme.typography.bodyMedium)
+                        Text("在对话中展示/隐藏思考过程和联网来源面板", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = showReasoning, onCheckedChange = { viewModel.setFeature("reasoning", it) })
+                }
+            }
             item { SettingsListRow(Icons.Default.Api, "API 提供商", "配置 Key、Base URL、模型", onOpenProviders) }
+            item { SettingsListRow(Icons.Default.Extension, "Skills", "安装、启停、删除和下载型能力", onOpenSkills) }
             item { HorizontalDivider() }
             item { SettingsListRow(Icons.Default.PrivacyTip, "隐私条款", "本地存储、API 请求与联网说明") { showPrivacyDialog = true } }
             item { SettingsListRow(Icons.Default.Info, "关于我们", "基米说 / Jemmy") { showAboutDialog = true } }

@@ -15,8 +15,8 @@ android {
         applicationId = "com.alloy.chat"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "4.16.0"
+        versionCode = 22
+        versionName = "4.19.0"
     }
 
     signingConfigs {

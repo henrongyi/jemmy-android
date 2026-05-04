@@ -1,8 +1,6 @@
 *.iml
 .gradle/
-.kotlin/
 build/
-app/build/
 .idea/
 local.properties
 captures/
@@ -11,11 +9,3 @@ captures/
 *.apk
 *.aab
 *.keystore
-*.jks
-*.pem
-*.p12
-*.env
-secrets.properties
-google-services.json
-.DS_Store
-Thumbs.db

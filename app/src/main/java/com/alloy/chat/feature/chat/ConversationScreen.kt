@@ -1,8 +1,11 @@
 package com.alloy.chat.feature.chat
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -12,6 +15,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
@@ -51,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.focus.FocusRequester
@@ -60,10 +65,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil3.compose.AsyncImage
@@ -178,6 +185,28 @@ fun ConversationScreen(
             viewModel.setDraftAttachments((state.draftAttachments + uri.toString()).distinct())
         }
     }
+    fun launchCameraCapture() {
+        runCatching {
+            val uri = context.createCameraImageUri()
+            cameraOutputUri = uri
+            cameraLauncher.launch(uri)
+        }.onFailure { error ->
+            Toast.makeText(
+                context,
+                "无法打开相机：${error.message ?: "请检查系统相机权限"}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            Toast.makeText(context, "需要相机权限才能拍照", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -284,6 +313,18 @@ fun ConversationScreen(
                         }
                     } else {
                         IconButton(
+                            onClick = { viewModel.toggleReasoningEnabled() },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.AutoAwesome,
+                                if (state.showReasoning) "关闭思考显示" else "开启思考显示",
+                                modifier = Modifier.size(23.dp),
+                                tint = if (state.showReasoning) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
                             onClick = { searching = true },
                             modifier = Modifier.size(48.dp)
                         ) {
@@ -353,7 +394,12 @@ fun ConversationScreen(
                 }
             }
 
-            if (state.pendingWorkspaceWrites.isNotEmpty()) {
+            if (
+                state.pendingWorkspaceWrites.isNotEmpty() ||
+                state.pendingWorkspaceDeletes.isNotEmpty() ||
+                state.pendingWorkspaceDownloads.isNotEmpty() ||
+                state.pendingSkillInstalls.isNotEmpty()
+            ) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
                     shape = RoundedCornerShape(18.dp),
@@ -364,15 +410,48 @@ fun ConversationScreen(
                 ) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                         Text(
-                            text = state.workspaceWriteNotice.ifBlank { "检测到文件写入请求，确认后将写入工作目录。" },
+                            text = state.workspaceWriteNotice.ifBlank { "检测到需要确认的动作。" },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium
                         )
                         Spacer(Modifier.height(8.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (state.pendingWorkspaceWrites.isNotEmpty()) {
+                                Text("写入/修改", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            }
                             state.pendingWorkspaceWrites.forEach { preview ->
                                 Text(
+                                    text = "• ${preview.path}  ${preview.preview}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (state.pendingWorkspaceDeletes.isNotEmpty()) {
+                                Text("删除", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                            }
+                            state.pendingWorkspaceDeletes.forEach { preview ->
+                                Text(
                                     text = "• ${preview.path}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (state.pendingWorkspaceDownloads.isNotEmpty()) {
+                                Text("下载", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            }
+                            state.pendingWorkspaceDownloads.forEach { preview ->
+                                Text(
+                                    text = "• ${preview.path}  ${formatSizeLabel(preview.estimatedSizeBytes)}\n  ${preview.url}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (state.pendingSkillInstalls.isNotEmpty()) {
+                                Text("安装 Skills", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            }
+                            state.pendingSkillInstalls.forEach { preview ->
+                                Text(
+                                    text = "• ${preview.name}: ${preview.description}\n  ${preview.promptPreview}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -388,8 +467,8 @@ fun ConversationScreen(
                                 Text("取消")
                             }
                             Spacer(Modifier.width(8.dp))
-                            FilledTonalButton(onClick = { viewModel.confirmWorkspaceWrites() }) {
-                                Text("确认写入")
+                            FilledTonalButton(onClick = { viewModel.confirmPendingActions() }) {
+                                Text("确认执行")
                             }
                         }
                     }
@@ -429,7 +508,13 @@ fun ConversationScreen(
                     items(state.messages) { msg ->
                         val hit = searchQuery.isNotBlank() &&
                             (msg.content.contains(searchQuery, ignoreCase = true) || msg.reasoning.contains(searchQuery, ignoreCase = true))
-                        MessageBubble(msg, onImageClick = { previewImageUri = it }, highlighted = hit, accentColor = accentColor)
+                        MessageBubble(
+                            message = msg,
+                            onImageClick = { previewImageUri = it },
+                            highlighted = hit,
+                            accentColor = accentColor,
+                            showReasoning = state.showReasoning
+                        )
                     }
                     item { Spacer(Modifier.height(58.dp)) }
                 }
@@ -499,9 +584,11 @@ fun ConversationScreen(
                             },
                             onCamera = {
                                 attachmentMenuExpanded = false
-                                val uri = context.createCameraImageUri()
-                                cameraOutputUri = uri
-                                cameraLauncher.launch(uri)
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                    launchCameraCapture()
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
                             },
                             onImage = {
                                 attachmentMenuExpanded = false
@@ -974,14 +1061,41 @@ private fun Context.createCameraImageUri(): Uri {
     return FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
 }
 
+private fun formatSizeLabel(bytes: Long?): String {
+    if (bytes == null || bytes < 0) return "未知大小"
+    val units = listOf("B", "KB", "MB", "GB")
+    var value = bytes.toDouble()
+    var unit = 0
+    while (value >= 1024 && unit < units.lastIndex) {
+        value /= 1024
+        unit += 1
+    }
+    return if (unit == 0) "${bytes}B" else String.format(java.util.Locale.US, "%.1f%s", value, units[unit])
+}
+
 @Composable
 fun MessageBubble(
     message: Message,
     onImageClick: (String) -> Unit = {},
     highlighted: Boolean = false,
-    accentColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary
+    accentColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
+    showReasoning: Boolean = true
 ) {
     val isUser = message.role == MessageRole.USER
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+
+    fun copyMessage() {
+        val text = buildString {
+            if (message.content.isNotBlank()) append(message.content)
+            if (showReasoning && message.reasoning.isNotBlank()) {
+                if (isNotBlank()) append("\n\n")
+                append(message.reasoning)
+            }
+        }.ifBlank { " " }
+        clipboard.setText(AnnotatedString(text))
+        Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+    }
 
     // 闪烁光标动画
     val infiniteTransition = rememberInfiniteTransition()
@@ -1005,11 +1119,13 @@ fun MessageBubble(
             ) {
                 Column(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
                     if (message.content.isNotBlank()) {
-                        Text(
-                            text = message.content,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        SelectionContainer {
+                            Text(
+                                text = message.content,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
                     }
                     if (message.attachments.isNotEmpty()) {
                         if (message.content.isNotBlank()) Spacer(Modifier.height(8.dp))
@@ -1021,6 +1137,11 @@ fun MessageBubble(
                                     onClick = { onImageClick(uriStr) }
                                 )
                             }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { copyMessage() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                            Text("复制", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -1038,7 +1159,7 @@ fun MessageBubble(
                     )
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
-                if (message.reasoning.isNotBlank() || message.isStreaming) {
+                if (showReasoning && (message.reasoning.isNotBlank() || message.isStreaming)) {
                     val isWebTrace = message.reasoning.startsWith("联网检索")
                     ReasoningPanel(
                         reasoning = message.reasoning,
@@ -1061,6 +1182,13 @@ fun MessageBubble(
                 }
                 if (message.isStreaming) {
                     Text("\u258C", color = accentColor.copy(alpha = cursorAlpha))
+                }
+                if (!message.isStreaming && (message.content.isNotBlank() || message.reasoning.isNotBlank())) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { copyMessage() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                            Text("复制", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
         }
@@ -1182,14 +1310,16 @@ fun ReasoningPanel(reasoning: String, isStreaming: Boolean, expandedInitially: B
             ) {
                 Column {
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    text = reasoning,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                        lineHeight = 18.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
-                )
+                SelectionContainer {
+                    Text(
+                        text = reasoning,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            lineHeight = 18.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                    )
+                }
                 }
             }
         }

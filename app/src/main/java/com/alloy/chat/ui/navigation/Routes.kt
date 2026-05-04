@@ -8,6 +8,7 @@ object Routes {
     const val DEBATE = "debate"
     const val MEMORY = "memory"
     const val SETTINGS = "settings"
+    const val SKILLS = "skills"
     const val PROVIDER_LIST = "provider_list"
     const val PROVIDER_DETAIL = "provider_detail/{providerId}"
 

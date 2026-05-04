@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.alloy.chat.domain.model.Conversation
 import com.alloy.chat.domain.repository.ConversationRepository
+import com.alloy.chat.core.datastore.PreferencesManager
 import com.alloy.chat.feature.export.ImportEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,7 +16,8 @@ import javax.inject.Inject
 @HiltViewModel
 class ConversationListViewModel @Inject constructor(
     private val conversationRepository: ConversationRepository,
-    private val importEngine: ImportEngine
+    private val importEngine: ImportEngine,
+    private val prefsManager: PreferencesManager
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -42,18 +44,20 @@ class ConversationListViewModel @Inject constructor(
     fun createNew() = createWithText(null)
 
     suspend fun createNewSuspending(): Long {
-        val conv = Conversation()
+        val conv = conversationWithDefaultModel()
         return conversationRepository.create(conv)
     }
 
     suspend fun createNewWithModelSuspending(provider: String, modelId: String): Long {
         val conv = Conversation(modelProvider = provider, modelId = modelId)
+        prefsManager.setDefaultProvider(provider)
+        prefsManager.setDefaultModel(modelId)
         return conversationRepository.create(conv)
     }
 
     fun createWithText(initialText: String?) {
         viewModelScope.launch {
-            val conv = Conversation()
+            val conv = conversationWithDefaultModel()
             val newId = conversationRepository.create(conv)
             _newConversationId.emit(newId)
         }
@@ -62,9 +66,17 @@ class ConversationListViewModel @Inject constructor(
     fun createNewWithModel(provider: String, modelId: String) {
         viewModelScope.launch {
             val conv = Conversation(modelProvider = provider, modelId = modelId)
+            prefsManager.setDefaultProvider(provider)
+            prefsManager.setDefaultModel(modelId)
             val newId = conversationRepository.create(conv)
             _newConversationId.emit(newId)
         }
+    }
+
+    private suspend fun conversationWithDefaultModel(): Conversation {
+        val provider = prefsManager.defaultProvider.first().takeIf { it.isNotBlank() }
+        val modelId = prefsManager.defaultModel.first().takeIf { it.isNotBlank() }
+        return Conversation(modelProvider = provider, modelId = modelId)
     }
 
     fun setSearch(query: String) { _searchQuery.value = query }

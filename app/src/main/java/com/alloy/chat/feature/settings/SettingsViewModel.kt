@@ -53,6 +53,7 @@ class SettingsViewModel @Inject constructor(
     val showMemory = prefsManager.showMemory.stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val showExport = prefsManager.showExport.stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val showSearch = prefsManager.showSearch.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val showReasoning = prefsManager.showReasoning.stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val themeMode = prefsManager.themeMode.stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
     val themePalette = prefsManager.themePalette.stateIn(viewModelScope, SharingStarted.Eagerly, ThemePalette.CLAUDE)
     val globalInstruction = prefsManager.globalInstruction.stateIn(viewModelScope, SharingStarted.Eagerly, "")
@@ -188,6 +189,7 @@ class SettingsViewModel @Inject constructor(
                 "memory" -> prefsManager.setShowMemory(value)
                 "export" -> prefsManager.setShowExport(value)
                 "search" -> prefsManager.setShowSearch(value)
+                "reasoning" -> prefsManager.setShowReasoning(value)
             }
         }
     }
