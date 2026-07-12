@@ -161,7 +161,6 @@ fun ConversationListScreen(
                             }
                         }
                     }
-                    HorizontalDivider()
                 }
             }
         }

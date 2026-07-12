@@ -6,7 +6,7 @@ import com.alloy.chat.core.security.ApiKeyManager
 import com.alloy.chat.core.database.dao.*
 import com.alloy.chat.core.database.entity.*
 import com.alloy.chat.domain.model.*
-import com.alloy.chat.data.remote.provider.ProviderRegistry
+import com.alloy.chat.ai.providers.ProviderRegistry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -146,7 +146,7 @@ class DebateViewModel @Inject constructor(
                             _uiState.update { it.copy(results = mapOf(1 to roundResults.toList())) }
                         }
                     }
-                    is StreamEvent.Thought -> {}
+                    is StreamEvent.Thought, is StreamEvent.ToolCall -> {}
                 }
             }
         }
@@ -227,14 +227,17 @@ class DebateViewModel @Inject constructor(
                                 _uiState.update { it.copy(results = allRounds.toMap()) }
                             }
                         }
-                        is StreamEvent.Thought -> {}
+                        is StreamEvent.Thought, is StreamEvent.ToolCall -> {}
                     }
                 }
 
                 history = history + Message(
-                    conversationId = 0, role = MessageRole.ASSISTANT,
+                    id = 0,
+                    conversationId = 0,
+                    role = MessageRole.ASSISTANT,
                     content = "[${p.stance.label}] $fullContent",
-                    modelProvider = p.provider, modelId = p.modelId
+                    modelProvider = p.provider,
+                    modelId = p.modelId
                 )
             }
 
@@ -272,7 +275,7 @@ class DebateViewModel @Inject constructor(
                                 judgeContent += "\n\u26A0\ufe0f ${event.message}"
                                 _uiState.update { it.copy(moderatorResult = judgeContent) }
                             }
-                            is StreamEvent.Thought -> {}
+                            is StreamEvent.Thought, is StreamEvent.ToolCall -> {}
                         }
                     }
                 }

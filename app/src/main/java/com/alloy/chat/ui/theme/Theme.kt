@@ -1,118 +1,142 @@
 package com.alloy.chat.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.alloy.chat.R
 import com.alloy.chat.core.datastore.ThemeMode
 import com.alloy.chat.core.datastore.ThemePalette
 
-private val ClaudeDarkColors = darkColorScheme(
-    primary = Color(0xFFAE5630),
-    onPrimary = Color(0xFFFFFBF6),
-    primaryContainer = Color(0xFF5C2F1F),
-    onPrimaryContainer = Color(0xFFFFE0CE),
-    background = Color(0xFF2B2A27),
-    onBackground = Color(0xFFF4F1E8),
-    surface = Color(0xFF30302D),
-    onSurface = Color(0xFFF4F1E8),
-    surfaceVariant = Color(0xFF393937),
-    onSurfaceVariant = Color(0xFFD0C8BB),
-    outline = Color(0xFF6F6860),
-    outlineVariant = Color(0xFF47443F),
+val LocalThemePalette = staticCompositionLocalOf { ThemePalette.NEUTRAL }
+
+private val LightBase = lightColorScheme(
+    primary = Color(0xFF111111),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFEDEDED),
+    onPrimaryContainer = Color(0xFF111111),
+    secondary = Color(0xFF5F6368),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFF1F1F1),
+    onSecondaryContainer = Color(0xFF1F1F1F),
+    tertiary = Color(0xFF5F6368),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFF2F2F2),
+    onTertiaryContainer = Color(0xFF1F1F1F),
+    background = Color.White,
+    onBackground = Color(0xFF111111),
+    surface = Color.White,
+    onSurface = Color(0xFF111111),
+    surfaceVariant = Color(0xFFF3F3F3),
+    onSurfaceVariant = Color(0xFF6F6F6F),
+    outline = Color(0xFFDCDCDC),
+    outlineVariant = Color(0xFFEAEAEA),
+    error = Color(0xFFB3261E),
+    errorContainer = Color(0xFFF8DEDA),
+    onErrorContainer = Color(0xFF4A140F),
+    inverseSurface = Color(0xFF1F1F1F),
+    inverseOnSurface = Color.White
+)
+
+private val DarkBase = darkColorScheme(
+    primary = Color(0xFFEDEDED),
+    onPrimary = Color(0xFF111111),
+    primaryContainer = Color(0xFF303030),
+    onPrimaryContainer = Color(0xFFF4F4F4),
+    secondary = Color(0xFFBDBDBD),
+    onSecondary = Color(0xFF111111),
+    secondaryContainer = Color(0xFF272727),
+    onSecondaryContainer = Color(0xFFF2F2F2),
+    tertiary = Color(0xFFBDBDBD),
+    onTertiary = Color(0xFF111111),
+    tertiaryContainer = Color(0xFF272727),
+    onTertiaryContainer = Color(0xFFF2F2F2),
+    background = Color(0xFF0C0C0C),
+    onBackground = Color(0xFFF4F4F4),
+    surface = Color(0xFF1C1C1C),
+    onSurface = Color(0xFFF5F5F5),
+    surfaceVariant = Color(0xFF1F1F1F),
+    onSurfaceVariant = Color(0xFFB8B8B8),
+    outline = Color(0xFF5A5A5A),
+    outlineVariant = Color(0xFF3A3A3A),
     error = Color(0xFFFFB4AB),
     errorContainer = Color(0xFF5C2018),
     onErrorContainer = Color(0xFFFFDAD6),
-    secondaryContainer = Color(0xFF393937),
-    onSecondaryContainer = Color(0xFFF1EDE4),
-    tertiaryContainer = Color(0xFF403A33),
-    onTertiaryContainer = Color(0xFFF8E8D8),
-    inverseSurface = Color(0xFFF5F5F0),
-    inverseOnSurface = Color(0xFF272622)
+    inverseSurface = Color.White,
+    inverseOnSurface = Color(0xFF111111)
 )
 
-private val ClaudeLightColors = lightColorScheme(
-    primary = Color(0xFFAE5630),
-    onPrimary = Color(0xFFFFFBF7),
-    primaryContainer = Color(0xFFE8C7B7),
-    onPrimaryContainer = Color(0xFF35150A),
-    background = Color(0xFFF5F5F0),
-    onBackground = Color(0xFF25231F),
-    surface = Color(0xFFFFFEF8),
-    onSurface = Color(0xFF25231F),
-    surfaceVariant = Color(0xFFDDD9CE),
-    onSurfaceVariant = Color(0xFF6C655D),
-    outline = Color(0xFFC9C1B4),
-    outlineVariant = Color(0xFFE6E0D4),
-    error = Color(0xFFB3261E),
-    errorContainer = Color(0xFFF6D6CF),
-    onErrorContainer = Color(0xFF4A140F),
-    secondaryContainer = Color(0xFFDDD9CE),
-    onSecondaryContainer = Color(0xFF2E2A24),
-    tertiaryContainer = Color(0xFFECE6D8),
-    onTertiaryContainer = Color(0xFF302920),
-    inverseSurface = Color(0xFF2B2A27),
-    inverseOnSurface = Color(0xFFF5F5F0)
-)
+private fun accentFor(palette: ThemePalette): Color = when (palette) {
+    ThemePalette.BLUE -> Color(0xFF2563EB)
+    ThemePalette.GREEN -> Color(0xFF147A4B)
+    ThemePalette.ORANGE -> Color(0xFFC45F1B)
+    ThemePalette.RED -> Color(0xFFC92A2A)
+    ThemePalette.MATERIAL,
+    ThemePalette.NEUTRAL -> Color(0xFF111111)
+}
 
-private val DeepSeekDarkColors = darkColorScheme(
-    primary = Color(0xFF7C95FF),
-    onPrimary = Color(0xFF07133D),
-    primaryContainer = Color(0xFF1D2B66),
-    onPrimaryContainer = Color(0xFFE3E8FF),
-    background = Color(0xFF0F1423),
-    onBackground = Color(0xFFE9ECF8),
-    surface = Color(0xFF171D2F),
-    onSurface = Color(0xFFE9ECF8),
-    surfaceVariant = Color(0xFF222A40),
-    onSurfaceVariant = Color(0xFFC2C8DD),
-    outline = Color(0xFF596173),
-    outlineVariant = Color(0xFF30384F),
-    error = Color(0xFFFFB4AB),
-    errorContainer = Color(0xFF5A1F1B),
-    onErrorContainer = Color(0xFFFFDAD6),
-    secondaryContainer = Color(0xFF20283D),
-    onSecondaryContainer = Color(0xFFE5EAFF),
-    tertiaryContainer = Color(0xFF172F3D),
-    onTertiaryContainer = Color(0xFFD2F2FF),
-    inverseSurface = Color(0xFFEFF2FF),
-    inverseOnSurface = Color(0xFF141A2A)
-)
+private fun lightManualScheme(palette: ThemePalette) = LightBase.let { base ->
+    val accent = accentFor(palette)
+    val subtle = accent.copy(alpha = if (palette == ThemePalette.NEUTRAL) 0.045f else 0.07f).compositeOver(Color.White)
+    val container = accent.copy(alpha = if (palette == ThemePalette.NEUTRAL) 0.08f else 0.12f).compositeOver(Color.White)
+    val outline = accent.copy(alpha = 0.10f).compositeOver(Color.White)
+    base.copy(
+        primary = accent,
+        onPrimary = Color.White,
+        primaryContainer = container,
+        onPrimaryContainer = Color(0xFF111111),
+        secondary = accent,
+        secondaryContainer = subtle,
+        tertiaryContainer = container,
+        surfaceVariant = base.surfaceVariant,
+        outlineVariant = if (palette == ThemePalette.NEUTRAL) base.outlineVariant else outline,
+        surfaceTint = Color.Transparent
+    )
+}
 
-private val DeepSeekLightColors = lightColorScheme(
-    primary = Color(0xFF4D6BFE),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE5EAFF),
-    onPrimaryContainer = Color(0xFF101B4D),
-    background = Color(0xFFF7F8FF),
-    onBackground = Color(0xFF171B2A),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF171B2A),
-    surfaceVariant = Color(0xFFE8ECF9),
-    onSurfaceVariant = Color(0xFF596174),
-    outline = Color(0xFFC8CEDD),
-    outlineVariant = Color(0xFFE0E5F2),
-    error = Color(0xFFB3261E),
-    errorContainer = Color(0xFFF7DAD7),
-    onErrorContainer = Color(0xFF4A140F),
-    secondaryContainer = Color(0xFFE9EDFB),
-    onSecondaryContainer = Color(0xFF1D263F),
-    tertiaryContainer = Color(0xFFE4F3FA),
-    onTertiaryContainer = Color(0xFF162A34),
-    inverseSurface = Color(0xFF202638),
-    inverseOnSurface = Color(0xFFF0F3FF)
-)
+private fun darkManualScheme(palette: ThemePalette) = DarkBase.let { base ->
+    val accent = when (palette) {
+        ThemePalette.BLUE -> Color(0xFF8AB4FF)
+        ThemePalette.GREEN -> Color(0xFF7FD8A4)
+        ThemePalette.ORANGE -> Color(0xFFFFB978)
+        ThemePalette.RED -> Color(0xFFFF9A9A)
+        ThemePalette.MATERIAL,
+        ThemePalette.NEUTRAL -> Color(0xFFEDEDED)
+    }
+    val bg = Color(0xFF0C0C0C)
+    val subtle = accent.copy(alpha = if (palette == ThemePalette.NEUTRAL) 0.14f else 0.16f).compositeOver(bg)
+    val container = accent.copy(alpha = if (palette == ThemePalette.NEUTRAL) 0.18f else 0.22f).compositeOver(bg)
+    base.copy(
+        primary = accent,
+        onPrimary = Color(0xFF111111),
+        primaryContainer = container,
+        onPrimaryContainer = Color(0xFFF5F5F5),
+        secondary = accent,
+        secondaryContainer = subtle,
+        tertiaryContainer = container,
+        surfaceVariant = base.surfaceVariant,
+        outlineVariant = if (palette == ThemePalette.NEUTRAL) base.outlineVariant else accent.copy(alpha = 0.14f).compositeOver(bg),
+        surfaceTint = Color.Transparent
+    )
+}
 
 @Composable
 fun AlloyTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    themePalette: ThemePalette = ThemePalette.CLAUDE,
+    themePalette: ThemePalette = ThemePalette.NEUTRAL,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -121,29 +145,30 @@ fun AlloyTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> systemDark
     }
-    val colorScheme = when (themePalette) {
-        ThemePalette.CLAUDE -> if (darkTheme) ClaudeDarkColors else ClaudeLightColors
-        ThemePalette.DEEPSEEK -> if (darkTheme) DeepSeekDarkColors else DeepSeekLightColors
+    val context = LocalContext.current
+    val colorScheme = when {
+        themePalette == ThemePalette.MATERIAL && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        darkTheme -> darkManualScheme(themePalette)
+        else -> lightManualScheme(themePalette)
     }
-    val appFont = FontFamily(
-        Font(R.font.noto_sans_cjk_sc_regular, FontWeight.Normal),
-        Font(R.font.noto_sans_cjk_sc_medium, FontWeight.Medium),
-        Font(R.font.noto_sans_cjk_sc_medium, FontWeight.SemiBold),
-        Font(R.font.noto_sans_cjk_sc_medium, FontWeight.Bold)
-    )
+
     val typography = Typography(
-        displayLarge = TextStyle(fontFamily = appFont, fontSize = 52.sp, lineHeight = 58.sp, fontWeight = FontWeight.Medium),
-        headlineLarge = TextStyle(fontFamily = appFont, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Medium),
-        headlineMedium = TextStyle(fontFamily = appFont, fontSize = 23.sp, lineHeight = 29.sp, fontWeight = FontWeight.Medium),
-        titleLarge = TextStyle(fontFamily = appFont, fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.Medium),
-        titleMedium = TextStyle(fontFamily = appFont, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium),
-        titleSmall = TextStyle(fontFamily = appFont, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
-        bodyLarge = TextStyle(fontFamily = appFont, fontSize = 16.sp, lineHeight = 25.sp, fontWeight = FontWeight.Normal),
-        bodyMedium = TextStyle(fontFamily = appFont, fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal),
-        bodySmall = TextStyle(fontFamily = appFont, fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal),
-        labelLarge = TextStyle(fontFamily = appFont, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium),
-        labelMedium = TextStyle(fontFamily = appFont, fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium),
-        labelSmall = TextStyle(fontFamily = appFont, fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium)
+        displayLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 42.sp, lineHeight = 48.sp, fontWeight = FontWeight.Medium),
+        headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.Medium),
+        headlineMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium),
+        titleLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
+        titleMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+        titleSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+        bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 21.sp, fontWeight = FontWeight.Normal),
+        bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal),
+        bodySmall = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.Normal),
+        labelLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+        labelMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+        labelSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
     )
-    MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)
+    CompositionLocalProvider(LocalThemePalette provides themePalette) {
+        MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)
+    }
 }

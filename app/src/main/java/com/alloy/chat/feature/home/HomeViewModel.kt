@@ -2,10 +2,12 @@ package com.alloy.chat.feature.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.alloy.chat.core.brand.ModelBrandRegistry
 import com.alloy.chat.core.database.dao.CachedModelDao
 import com.alloy.chat.core.database.dao.ProviderConfigDao
 import com.alloy.chat.core.datastore.PreferencesManager
+import com.alloy.chat.core.datastore.ReasoningEffort
+import com.alloy.chat.domain.model.ProviderId
+import com.alloy.chat.domain.repository.ConversationRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -14,19 +16,26 @@ import javax.inject.Inject
 
 data class HomeUiState(
     val greeting: String = getTimeGreeting(),
+    val userName: String = "",
     val quickModels: List<QuickModelOption> = emptyList(),
-    val selectedModel: QuickModelOption? = null
+    val selectedModel: QuickModelOption? = null,
+    val networkEnabled: Boolean = true,
+    val reasoningEffort: ReasoningEffort = ReasoningEffort.OFF
 )
 
 data class QuickModelOption(
-    val provider: String, val modelId: String, val displayName: String
+    val provider: String,
+    val modelId: String,
+    val displayName: String,
+    val providerLabel: String
 )
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val providerConfigDao: ProviderConfigDao,
     private val cachedModelDao: CachedModelDao,
-    private val prefsManager: PreferencesManager
+    private val prefsManager: PreferencesManager,
+    private val conversationRepository: ConversationRepository
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeUiState())
@@ -38,28 +47,43 @@ class HomeViewModel @Inject constructor(
 
     private fun observeQuickModels() {
         viewModelScope.launch {
+            val prefsFlow = combine(
+                prefsManager.defaultProvider,
+                prefsManager.defaultModel,
+                prefsManager.showSearch,
+                prefsManager.reasoningEffort,
+                prefsManager.userName
+            ) { defaultProvider, defaultModel, networkEnabled, reasoningEffort, userName ->
+                HomePrefs(defaultProvider, defaultModel, networkEnabled, reasoningEffort, userName)
+            }
             combine(
                 providerConfigDao.getAll(),
                 cachedModelDao.getAllVisible(),
-                prefsManager.defaultProvider,
-                prefsManager.defaultModel
-            ) { configs, visibleModels, defaultProvider, defaultModel ->
+                prefsFlow
+            ) { configs, visibleModels, prefs ->
                 val enabledProviders = configs.filter { it.isEnabled }.map { it.provider }.toSet()
+                val providerLabels = configs.associate { it.provider to providerDisplayLabel(it.provider) }
                 val models = mutableListOf<QuickModelOption>()
                 visibleModels
                     .filter { it.provider in enabledProviders }
                     .forEach { entity ->
-                        val brand = ModelBrandRegistry.getBrand(entity.detectedBrand)
                         val display = if (entity.detectedBrand.isNotBlank() && entity.detectedBrand != "unknown") {
                             entity.displayName
                         } else {
                             entity.displayName
                         }
-                        models.add(QuickModelOption(entity.provider, entity.modelId, display))
+                        models.add(
+                            QuickModelOption(
+                                provider = entity.provider,
+                                modelId = entity.modelId,
+                                displayName = display,
+                                providerLabel = providerLabels[entity.provider] ?: providerDisplayLabel(entity.provider)
+                            )
+                        )
                     }
                 val distinct = models.distinctBy { "${it.provider}:${it.modelId}" }
                 val preferred = distinct.firstOrNull {
-                    it.provider == defaultProvider && it.modelId == defaultModel
+                    it.provider == prefs.defaultProvider && it.modelId == prefs.defaultModel
                 }
                 val firstPage = distinct.take(24)
                 val quick = if (preferred != null && firstPage.none { it.provider == preferred.provider && it.modelId == preferred.modelId }) {
@@ -67,18 +91,22 @@ class HomeViewModel @Inject constructor(
                 } else {
                     firstPage
                 }
-                quick to (defaultProvider to defaultModel)
-            }.collect { (models, preferred) ->
+                HomeModelSnapshot(quick, prefs.defaultProvider to prefs.defaultModel, prefs.networkEnabled, prefs.reasoningEffort, prefs.userName)
+            }.collect { snapshot ->
                 val selected = _state.value.selectedModel
-                val preferredModel = models.firstOrNull {
-                    it.provider == preferred.first && it.modelId == preferred.second
+                val preferredModel = snapshot.models.firstOrNull {
+                    it.provider == snapshot.preferred.first && it.modelId == snapshot.preferred.second
                 }
                 val retainedModel = selected?.takeIf { old ->
-                    models.any { it.provider == old.provider && it.modelId == old.modelId }
+                    snapshot.models.any { it.provider == old.provider && it.modelId == old.modelId }
                 }
                 _state.value = _state.value.copy(
-                    quickModels = models,
-                    selectedModel = preferredModel ?: retainedModel ?: models.firstOrNull()
+                    quickModels = snapshot.models,
+                    selectedModel = preferredModel ?: retainedModel ?: snapshot.models.firstOrNull(),
+                    networkEnabled = snapshot.networkEnabled,
+                    reasoningEffort = snapshot.reasoningEffort,
+                    greeting = getTimeGreeting(),
+                    userName = snapshot.userName
                 )
             }
         }
@@ -96,16 +124,47 @@ class HomeViewModel @Inject constructor(
             }
         }
     }
+
+    fun toggleNetworkEnabled() {
+        viewModelScope.launch {
+            prefsManager.setShowSearch(!_state.value.networkEnabled)
+        }
+    }
+
+    fun setReasoningEffort(value: ReasoningEffort) {
+        viewModelScope.launch {
+            prefsManager.setReasoningEffort(value)
+        }
+    }
+
+}
+
+private data class HomeModelSnapshot(
+    val models: List<QuickModelOption>,
+    val preferred: Pair<String, String>,
+    val networkEnabled: Boolean,
+    val reasoningEffort: ReasoningEffort,
+    val userName: String
+)
+
+private data class HomePrefs(
+    val defaultProvider: String,
+    val defaultModel: String,
+    val networkEnabled: Boolean,
+    val reasoningEffort: ReasoningEffort,
+    val userName: String
+)
+
+private fun providerDisplayLabel(provider: String): String {
+    ProviderId.entries.firstOrNull { it.name == provider }?.let { return it.displayName }
+    return provider.removePrefix("CUSTOM_").ifBlank { provider }
 }
 
 fun getTimeGreeting(): String {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     return when (hour) {
-        in 5..8 -> "早上好"
-        in 9..11 -> "上午好"
-        in 12..13 -> "中午好"
-        in 14..17 -> "下午好"
-        in 18..21 -> "晚上好"
-        else -> "夜深了"
+        in 5..10 -> "早上好"
+        in 11..17 -> "中午好"
+        else -> "晚上好"
     }
 }

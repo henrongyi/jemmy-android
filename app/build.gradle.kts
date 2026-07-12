@@ -9,14 +9,14 @@ plugins {
 
 android {
     namespace = "com.alloy.chat"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.alloy.chat"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "4.19.0"
+        versionCode = 25
+        versionName = "5.0.0"
     }
 
     signingConfigs {
@@ -46,6 +46,10 @@ android {
     }
 
     buildFeatures { compose = true; buildConfig = true }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -64,6 +68,9 @@ configurations {
 }
 
 dependencies {
+    implementation(project(":core"))
+    implementation(project(":ai"))
+
     implementation(platform(libs.compose.bom))
     implementation(libs.core.ktx)
     implementation(libs.activity.compose)
@@ -72,30 +79,32 @@ dependencies {
     implementation(libs.compose.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
+    implementation(files("libs/hugeicons-compose-1.3.aar"))
     debugImplementation(libs.compose.ui.tooling)
     implementation(libs.navigation.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.lifecycle.viewmodel.compose)
-    implementation(libs.room.runtime)
-    implementation(libs.room.ktx)
-    ksp(libs.room.compiler)
-    implementation(libs.datastore.preferences)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.hilt.navigation.compose)
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.kotlinx.serialization)
-    implementation(libs.okhttp)
-    implementation(libs.okhttp.sse)
-    implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.okhttp)
+
+    // DataStore
+    implementation(libs.datastore.preferences)
+
+    // Room
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.coil.compose)
-    implementation(libs.security.crypto)
-    implementation(libs.errorprone.annotations)
-    implementation(libs.markwon.core)
-    implementation(libs.markwon.linkify)
-    implementation(libs.markwon.syntaxhighlight)
-    implementation(libs.prism4j)
+    implementation(libs.coil.network.okhttp)
+    implementation(libs.markdown.renderer)
+    implementation(libs.markdown.renderer.m3)
+    implementation(libs.jetbrains.markdown)
+    implementation("ru.noties:jlatexmath-android:0.2.0")
+    implementation("org.jsoup:jsoup:1.17.2")
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)

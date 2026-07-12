@@ -6,12 +6,8 @@
 
 | 文件名 | 内容 |
 | --- | --- |
-| `01-new-chat-dark.jpg` | 新对话首页。 |
-| `02-chats-dark.jpg` | 历史对话页。 |
-| `03-settings-top-dark.jpg` | 设置页上半部分。 |
-| `04-settings-bottom-dark.jpg` | 设置页下半部分。 |
-| `05-skills-dark.jpg` | Skills 管理页。 |
-| `06-providers-dark.jpg` | API 提供商页。 |
-| `07-chat-answer-dark.jpg` | 模型回答效果页。 |
+| `01-home-light.jpg` | 首页。 |
+| `02-settings-light.jpg` | 设置页。 |
+| `03-chat-light.jpg` | 对话页。 |
 
 建议截图宽度控制在 900px 以内，避免 README 过重。

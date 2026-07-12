@@ -30,8 +30,8 @@ class ImportEngine @Inject constructor(
 
             val newConv = ConversationEntity(
                 title = data.conversation.title + " (导入)",
-                modelProvider = data.conversation.modelProvider,
-                modelId = data.conversation.modelId,
+                modelProvider = data.conversation.modelProvider ?: "",
+                modelId = data.conversation.modelId ?: "",
                 systemPrompt = data.conversation.systemPrompt,
                 createdAt = System.currentTimeMillis(),
                 updatedAt = System.currentTimeMillis()

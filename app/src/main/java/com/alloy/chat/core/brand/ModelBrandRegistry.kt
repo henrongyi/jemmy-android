@@ -30,8 +30,8 @@ object ModelBrandRegistry {
             listOf("command", "cohere"), null),
         ModelBrand("ai21", "AI21", "AI21", Color(0xFF7C3AED),
             listOf("jamba", "j2", "ai21"), null),
-        ModelBrand("x-ai", "xAI", "xAI", Color(0xFF000000),
-            listOf("grok", "x-ai"), R.drawable.ic_brand_x),
+        ModelBrand("x-ai", "Grok", "Grok", Color(0xFF000000),
+            listOf("grok", "x-ai", "xai"), R.drawable.ic_brand_x),
         ModelBrand("amazon", "Amazon", "Amazon", Color(0xFFFF9900),
             listOf("nova", "amazon"), R.drawable.ic_brand_amazon),
         ModelBrand("apple", "Apple", "Apple", Color(0xFF555555),
@@ -165,8 +165,36 @@ object ModelBrandRegistry {
 
         // 3. 关键词匹配 modelId
         val byKeyword = brands.find { brand -> brand.keywords.any { it in haystack } }
-        return byKeyword ?: unknown
+        return byKeyword ?: customBrand(provider)
     }
 
-    fun getBrand(brandId: String): ModelBrand = brandMap[brandId] ?: unknown
+    fun getBrand(brandId: String): ModelBrand = brandMap[brandId] ?: customBrand(brandId)
+
+    private fun customBrand(provider: String): ModelBrand {
+        val raw = provider
+            .removePrefix("CUSTOM_")
+            .replace('_', ' ')
+            .replace('-', ' ')
+            .trim()
+        if (raw.isBlank() || raw.equals("unknown", ignoreCase = true)) return unknown
+        val name = raw.split(Regex("\\s+"))
+            .joinToString(" ") { it.replaceFirstChar { ch -> ch.uppercaseChar() } }
+        val palette = listOf(
+            Color(0xFF0A84FF),
+            Color(0xFF34C759),
+            Color(0xFFFF9F0A),
+            Color(0xFFFF3B30),
+            Color(0xFF5E5CE6),
+            Color(0xFF00A7B5)
+        )
+        val color = palette[(raw.hashCode() and Int.MAX_VALUE) % palette.size]
+        return ModelBrand(
+            brandId = "custom-${raw.lowercase()}",
+            displayName = name.ifBlank { raw },
+            shortName = raw.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+            color = color,
+            keywords = emptyList(),
+            iconResId = null
+        )
+    }
 }

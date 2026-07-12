@@ -49,7 +49,12 @@ class ConversationListViewModel @Inject constructor(
     }
 
     suspend fun createNewWithModelSuspending(provider: String, modelId: String): Long {
-        val conv = Conversation(modelProvider = provider, modelId = modelId)
+        val conv = Conversation(
+            id = 0,
+            title = "",
+            modelProvider = provider,
+            modelId = modelId
+        )
         prefsManager.setDefaultProvider(provider)
         prefsManager.setDefaultModel(modelId)
         return conversationRepository.create(conv)
@@ -65,7 +70,12 @@ class ConversationListViewModel @Inject constructor(
 
     fun createNewWithModel(provider: String, modelId: String) {
         viewModelScope.launch {
-            val conv = Conversation(modelProvider = provider, modelId = modelId)
+            val conv = Conversation(
+                id = 0,
+                title = "",
+                modelProvider = provider,
+                modelId = modelId
+            )
             prefsManager.setDefaultProvider(provider)
             prefsManager.setDefaultModel(modelId)
             val newId = conversationRepository.create(conv)
@@ -117,6 +127,16 @@ class ConversationListViewModel @Inject constructor(
         viewModelScope.launch { conversationRepository.delete(id) }
     }
 
+    fun rename(id: Long, title: String) {
+        val clean = title.trim().take(80)
+        if (clean.isBlank()) return
+        viewModelScope.launch { conversationRepository.updateTitle(id, clean) }
+    }
+
+    fun setPinned(id: Long, pinned: Boolean) {
+        viewModelScope.launch { conversationRepository.setPinned(id, pinned) }
+    }
+
     fun deleteSelected() {
         viewModelScope.launch {
             val ids = _selectedIds.value.toList()
@@ -142,12 +162,9 @@ class ConversationListViewModel @Inject constructor(
             if (index == -1) return@launch
             val target = if (moveUp) index - 1 else index + 1
             if (target !in list.indices) return@launch
-            val a = list[index]
-            val b = list[target]
-            val aOrder = a.sortOrder.takeIf { it != 0L } ?: a.updatedAt
-            val bOrder = b.sortOrder.takeIf { it != 0L } ?: b.updatedAt
-            conversationRepository.updateSortOrder(a.id, bOrder)
-            conversationRepository.updateSortOrder(b.id, aOrder)
+            // Simple update timestamps to trigger reorder
+            conversationRepository.updateTimestamp(list[index].id)
+            conversationRepository.updateTimestamp(list[target].id)
         }
     }
 }

@@ -2,9 +2,7 @@
 
 ## 报告漏洞
 
-如果发现安全问题，请发送邮件到：
-
-`henry81286012@outlook.com`
+如果发现安全问题，请优先通过 GitHub Security Advisory 或 Issue 联系维护者。
 
 请尽量提供：
 

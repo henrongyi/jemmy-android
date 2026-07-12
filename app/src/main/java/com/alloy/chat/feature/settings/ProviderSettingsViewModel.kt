@@ -8,11 +8,20 @@ import com.alloy.chat.core.database.entity.CachedModelEntity
 import com.alloy.chat.core.database.entity.ProviderConfigEntity
 import com.alloy.chat.core.security.ApiKeyManager
 import com.alloy.chat.core.brand.ModelBrandRegistry
-import com.alloy.chat.data.remote.provider.ProviderRegistry
+import com.alloy.chat.core.model.ModelCapabilityInference
+import com.alloy.chat.ai.providers.ProviderRegistry
+import com.alloy.chat.domain.model.ChatMessage
+import com.alloy.chat.domain.model.ChatRequest
+import com.alloy.chat.domain.model.ChatTool
+import com.alloy.chat.domain.model.ChatToolFunction
 import com.alloy.chat.domain.model.ProviderId
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import java.util.Locale
 import javax.inject.Inject
 
 data class ProviderDetailUiState(
@@ -26,7 +35,9 @@ data class ProviderDetailUiState(
     val models: List<CachedModelEntity> = emptyList(),
     val isFetchingModels: Boolean = false,
     val providerName: String = "",
-    val protocolType: String = "openai"
+    val protocolType: String = "openai",
+    val probingModelIds: Set<String> = emptySet(),
+    val modelProbeStatus: Map<String, String> = emptyMap()
 )
 
 @HiltViewModel
@@ -97,10 +108,11 @@ class ProviderSettingsViewModel @Inject constructor(
         _state.update { it.copy(apiKeyVisible = !it.apiKeyVisible) }
     }
 
-    fun save() {
+    fun save(onSaved: (() -> Unit)? = null) {
         viewModelScope.launch {
             val providerId = persistCurrentSettings(_state.value)
             _state.update { it.copy(providerId = providerId) }
+            onSaved?.invoke()
         }
     }
 
@@ -158,6 +170,7 @@ class ProviderSettingsViewModel @Inject constructor(
                         m.id.substringAfterLast("/")
                     }
                     val preserved = existing[m.id]
+                    val inferred = ModelCapabilityInference.infer(providerId, m.id)
                     CachedModelEntity(
                         modelId = m.id,
                         provider = providerId,
@@ -167,7 +180,11 @@ class ProviderSettingsViewModel @Inject constructor(
                         isPinned = preserved?.isPinned ?: false,
                         isHidden = preserved?.isHidden ?: false,
                         contextWindow = preserved?.contextWindow ?: 4096,
-                        supportsVision = preserved?.supportsVision ?: false
+                        supportsVision = preserved?.supportsVision ?: inferred.supportsVision,
+                        serviceType = preserved?.serviceType ?: inferred.serviceType,
+                        inputModalities = preserved?.inputModalities ?: inferred.inputModalities,
+                        outputModalities = preserved?.outputModalities ?: inferred.outputModalities,
+                        abilities = preserved?.abilities ?: inferred.abilities
                     )
                 }
                 cachedModelDao.upsertAll(entities)
@@ -192,12 +209,23 @@ class ProviderSettingsViewModel @Inject constructor(
                 .replace(Regex("[^A-Z0-9]"), "_")
                 .trim('_')
         }
+        val existing = providerConfigDao.getById(providerId)
+        val allConfigs = providerConfigDao.getAll().first()
+        val builtInIndex = ProviderId.entries.indexOfFirst { it.name == providerId }
+        val displayOrder = existing?.displayOrder ?: when {
+            s.isCustom -> (allConfigs.minOfOrNull { it.displayOrder } ?: 0) - 1
+            builtInIndex >= 0 -> 1000 + builtInIndex
+            else -> 0
+        }
         apiKeyManager.setKey(providerId, s.apiKey)
         providerConfigDao.upsert(
             ProviderConfigEntity(
                 provider = providerId,
                 baseUrl = s.baseUrl.trimEnd('/'),
-                isCustom = s.isCustom
+                isCustom = s.isCustom,
+                displayOrder = displayOrder,
+                isEnabled = existing?.isEnabled ?: true,
+                lastTestTime = existing?.lastTestTime
             )
         )
         return providerId
@@ -218,4 +246,289 @@ class ProviderSettingsViewModel @Inject constructor(
             _state.update { it.copy(models = refreshed) }
         }
     }
+
+    fun updateModelServiceType(modelId: String, serviceType: String) {
+        viewModelScope.launch {
+            val model = _state.value.models.firstOrNull { it.modelId == modelId } ?: return@launch
+            persistCapabilities(model.withServiceDefaults(serviceType))
+        }
+    }
+
+    fun toggleModelInput(modelId: String, modality: String) {
+        viewModelScope.launch {
+            val model = _state.value.models.firstOrNull { it.modelId == modelId } ?: return@launch
+            val next = toggleCsvToken(model.inputModalities, modality)
+                .ifBlank { "text" }
+                .let { if ("image" in csvSet(it)) ensureCsvToken(it, "text") else it }
+            persistCapabilities(model.copy(inputModalities = next, supportsVision = "image" in csvSet(next)))
+        }
+    }
+
+    fun toggleModelOutput(modelId: String, modality: String) {
+        viewModelScope.launch {
+            val model = _state.value.models.firstOrNull { it.modelId == modelId } ?: return@launch
+            val next = toggleCsvToken(model.outputModalities, modality).ifBlank { "text" }
+            persistCapabilities(model.copy(outputModalities = next))
+        }
+    }
+
+    fun toggleModelAbility(modelId: String, ability: String) {
+        viewModelScope.launch {
+            val model = _state.value.models.firstOrNull { it.modelId == modelId } ?: return@launch
+            persistCapabilities(model.copy(abilities = toggleCsvToken(model.abilities, ability)))
+        }
+    }
+
+    fun inferModelCapabilities(modelId: String) {
+        viewModelScope.launch {
+            val model = _state.value.models.firstOrNull { it.modelId == modelId } ?: return@launch
+            val inferred = ModelCapabilityInference.infer(_state.value.providerId, model.modelId)
+            persistCapabilities(
+                model.copy(
+                    serviceType = inferred.serviceType,
+                    inputModalities = inferred.inputModalities,
+                    outputModalities = inferred.outputModalities,
+                    abilities = inferred.abilities,
+                    supportsVision = inferred.supportsVision
+                )
+            )
+            setProbeStatus(modelId, "已按模型名称重新识别")
+        }
+    }
+
+    fun probeModelCapabilities(modelId: String) {
+        viewModelScope.launch {
+            val model = _state.value.models.firstOrNull { it.modelId == modelId } ?: return@launch
+            val providerId = persistCurrentSettings(_state.value)
+            val apiKey = _state.value.apiKey
+            val baseUrl = _state.value.baseUrl
+            if (baseUrl.isBlank()) {
+                setProbeStatus(modelId, "请先配置 Base URL")
+                return@launch
+            }
+            _state.update { it.copy(probingModelIds = it.probingModelIds + modelId) }
+            setProbeStatus(modelId, "正在用低成本请求测试")
+
+            val provider = providerRegistry.getByString(providerId)
+            val inferred = ModelCapabilityInference.infer(providerId, model.modelId)
+            val input = csvSet(inferred.inputModalities).toMutableSet()
+            val output = csvSet(inferred.outputModalities).toMutableSet()
+            val abilities = csvSet(inferred.abilities).toMutableSet()
+            var serviceType = inferred.serviceType
+            var okCount = 0
+
+            if (serviceType !in setOf("chat", "realtime")) {
+                persistCapabilities(
+                    model.copy(
+                        serviceType = serviceType,
+                        inputModalities = input.normalizedCsv().ifBlank { "text" },
+                        outputModalities = output.normalizedCsv().ifBlank { "text" },
+                        abilities = abilities.normalizedCsv(),
+                        supportsVision = "image" in input
+                    )
+                )
+                _state.update { it.copy(probingModelIds = it.probingModelIds - modelId) }
+                setProbeStatus(
+                    modelId,
+                    "测试结果：${capabilitySummary(serviceType, input, output, abilities)}。当前客户端未接入 ${serviceType} endpoint 的低成本真实探测，请按供应商文档确认。"
+                )
+                return@launch
+            }
+
+            val textOk = provider.chat(
+                ChatRequest(
+                    model = model.modelId,
+                    messages = listOf(ChatMessage(role = "user", content = "Reply OK only.")),
+                    temperature = 0f,
+                    max_tokens = 4
+                ),
+                apiKey,
+                baseUrl
+            ).isSuccess
+            if (textOk) {
+                okCount += 1
+                if (serviceType in setOf("embedding", "rerank")) serviceType = "chat"
+                input += "text"
+                output += "text"
+            }
+
+            val visionOk = provider.chat(
+                ChatRequest(
+                    model = model.modelId,
+                    messages = listOf(
+                        ChatMessage(
+                            role = "user",
+                            content = "Reply OK if image input is accepted.",
+                            attachments = listOf(TINY_PNG_DATA_URI)
+                        )
+                    ),
+                    temperature = 0f,
+                    max_tokens = 4
+                ),
+                apiKey,
+                baseUrl
+            ).isSuccess
+            if (visionOk) {
+                okCount += 1
+                input += "image"
+                abilities += "ocr"
+            }
+
+            val toolOk = provider.chat(
+                ChatRequest(
+                    model = model.modelId,
+                    messages = listOf(ChatMessage(role = "user", content = "Use the tool if available; otherwise reply OK.")),
+                    temperature = 0f,
+                    max_tokens = 8,
+                    tools = listOf(capabilityProbeTool())
+                ),
+                apiKey,
+                baseUrl
+            ).isSuccess
+            if (toolOk) {
+                okCount += 1
+                abilities += "tool"
+            }
+
+            val reasoningOk = provider.chat(
+                ChatRequest(
+                    model = model.modelId,
+                    messages = listOf(ChatMessage(role = "user", content = "Reply OK.")),
+                    temperature = 0f,
+                    max_tokens = 4,
+                    include_reasoning = true,
+                    reasoning_effort = "low"
+                ),
+                apiKey,
+                baseUrl
+            ).isSuccess
+            if (reasoningOk) {
+                okCount += 1
+                abilities += "reasoning"
+            }
+
+            persistCapabilities(
+                model.copy(
+                    serviceType = serviceType,
+                    inputModalities = input.normalizedCsv().ifBlank { "text" },
+                    outputModalities = output.normalizedCsv().ifBlank { "text" },
+                    abilities = abilities.normalizedCsv(),
+                    supportsVision = "image" in input
+                )
+            )
+            _state.update { it.copy(probingModelIds = it.probingModelIds - modelId) }
+            setProbeStatus(
+                modelId,
+                if (okCount > 0) {
+                    "测试完成：${capabilitySummary(serviceType, input, output, abilities)}。已根据接口响应更新。"
+                } else {
+                    "测试未确认：${capabilitySummary(serviceType, input, output, abilities)}。已保留名称识别结果。"
+                }
+            )
+        }
+    }
+
+    private suspend fun persistCapabilities(model: CachedModelEntity) {
+        cachedModelDao.updateCapabilities(
+            modelId = model.modelId,
+            provider = _state.value.providerId,
+            serviceType = model.serviceType,
+            inputModalities = normalizeCsv(model.inputModalities).ifBlank { "text" },
+            outputModalities = normalizeCsv(model.outputModalities).ifBlank { "text" },
+            abilities = normalizeCsv(model.abilities),
+            supportsVision = "image" in csvSet(model.inputModalities)
+        )
+        val refreshed = cachedModelDao.getByProviderAll(_state.value.providerId).first()
+        _state.update { it.copy(models = refreshed) }
+    }
+
+    private fun setProbeStatus(modelId: String, status: String) {
+        _state.update { it.copy(modelProbeStatus = it.modelProbeStatus + (modelId to status)) }
+    }
 }
+
+private fun csvSet(value: String): Set<String> =
+    value.split(',').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }.toSet()
+
+private fun normalizeCsv(value: String): String = csvSet(value).joinToString(",")
+
+private fun toggleCsvToken(value: String, token: String): String {
+    val key = token.trim().lowercase(Locale.ROOT)
+    if (key.isBlank()) return normalizeCsv(value)
+    val next = csvSet(value).toMutableSet()
+    if (!next.add(key)) next.remove(key)
+    return next.joinToString(",")
+}
+
+private fun ensureCsvToken(value: String, token: String): String {
+    val next = csvSet(value).toMutableSet()
+    next.add(token.trim().lowercase(Locale.ROOT))
+    return next.joinToString(",")
+}
+
+private fun CachedModelEntity.withServiceDefaults(serviceType: String): CachedModelEntity {
+    val normalizedType = if (serviceType == "image") "image_generation" else serviceType
+    val currentInput = csvSet(inputModalities)
+    return when (normalizedType) {
+        "image_generation" -> copy(
+            serviceType = normalizedType,
+            inputModalities = if ("image" in currentInput) "text,image" else "text",
+            outputModalities = "image",
+            abilities = normalizeCsv(abilities),
+            supportsVision = "image" in currentInput
+        )
+        "tts" -> copy(serviceType = normalizedType, inputModalities = "text", outputModalities = "audio", abilities = "tts", supportsVision = false)
+        "stt" -> copy(serviceType = normalizedType, inputModalities = "audio", outputModalities = "text", abilities = "stt", supportsVision = false)
+        "realtime" -> copy(serviceType = normalizedType, inputModalities = "text,audio", outputModalities = "text,audio", abilities = "realtime,tts,stt", supportsVision = false)
+        "embedding" -> copy(serviceType = normalizedType, inputModalities = "text", outputModalities = "embedding", abilities = "", supportsVision = false)
+        "rerank" -> copy(serviceType = normalizedType, inputModalities = "text", outputModalities = "score", abilities = "", supportsVision = false)
+        else -> copy(
+            serviceType = "chat",
+            inputModalities = if (inputModalities.isBlank()) "text" else normalizeCsv(inputModalities),
+            outputModalities = "text",
+            abilities = normalizeCsv(abilities)
+        )
+    }
+}
+
+private fun MutableSet<String>.normalizedCsv(): String =
+    map { it.trim().lowercase(Locale.ROOT) }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .joinToString(",")
+
+private fun capabilitySummary(
+    serviceType: String,
+    input: Set<String>,
+    output: Set<String>,
+    abilities: Set<String>
+): String = buildString {
+    append(
+        when (serviceType) {
+            "image_generation" -> "图像生成"
+            "tts" -> "TTS 语音合成"
+            "stt" -> "STT 语音识别"
+            "realtime" -> "Realtime"
+            "embedding" -> "向量"
+            "rerank" -> "重排"
+            else -> "聊天"
+        }
+    )
+    append("；输入：").append(input.sorted().joinToString("/").ifBlank { "未知" })
+    append("；输出：").append(output.sorted().joinToString("/").ifBlank { "未知" })
+    if (abilities.isNotEmpty()) append("；能力：").append(abilities.sorted().joinToString("/"))
+}
+
+private fun capabilityProbeTool(): ChatTool = ChatTool(
+    function = ChatToolFunction(
+        name = "capability_probe",
+        description = "Return OK for capability detection.",
+        parameters = buildJsonObject {
+            put("type", "object")
+            putJsonObject("properties") {}
+        }
+    )
+)
+
+private const val TINY_PNG_DATA_URI =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="

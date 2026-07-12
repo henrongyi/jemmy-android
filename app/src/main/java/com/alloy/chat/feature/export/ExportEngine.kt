@@ -11,7 +11,6 @@ import com.alloy.chat.core.database.entity.MessageEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -93,6 +92,7 @@ class ExportEngine @Inject constructor(
                 modelId = conv.modelId, systemPrompt = conv.systemPrompt,
                 createdAt = conv.createdAt
             ),
+            conversations = emptyList(), // 保留以兼容旧版本
             messages = messages.map { msg ->
                 SerializableMessage(
                     role = msg.role, content = msg.content,
@@ -131,29 +131,3 @@ class ExportEngine @Inject constructor(
     private fun formatDate(ts: Long): String =
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(ts))
 }
-
-@Serializable
-data class SerializableConversation(
-    val title: String = "",
-    val modelProvider: String? = null,
-    val modelId: String? = null,
-    val systemPrompt: String = "",
-    val createdAt: Long = System.currentTimeMillis()
-)
-
-@Serializable
-data class SerializableMessage(
-    val role: String,
-    val content: String,
-    val modelProvider: String? = null,
-    val modelId: String? = null,
-    val tokenCount: Int? = null,
-    val createdAt: Long = System.currentTimeMillis()
-)
-
-@Serializable
-data class ExportData(
-    val conversation: SerializableConversation,
-    val messages: List<SerializableMessage>,
-    val exportedAt: Long
-)

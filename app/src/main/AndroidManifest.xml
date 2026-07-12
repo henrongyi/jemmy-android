@@ -14,7 +14,7 @@
         android:name=".AlloyApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="基米说"
+        android:label="JemmyChat"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.Alloy">

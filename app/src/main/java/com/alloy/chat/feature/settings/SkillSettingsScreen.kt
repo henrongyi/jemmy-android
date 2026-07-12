@@ -9,12 +9,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,21 +31,20 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +61,11 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.alloy.chat.core.skills.KimiSkill
+import com.alloy.chat.ui.components.JemmySwitch
+import com.alloy.chat.ui.liquid.LiquidCircleButtonContainer
+import com.alloy.chat.ui.liquid.LiquidGlassCard
+import com.alloy.chat.ui.liquid.LiquidGlassScene
+import com.alloy.chat.ui.liquid.LiquidSectionTitle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,49 +96,54 @@ fun SkillSettingsScreen(
         viewModel.clearMessage()
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = { Text("Skills", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", modifier = Modifier.size(24.dp))
+    LiquidGlassScene {
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LiquidCircleButtonContainer(modifier = Modifier.clickable(onClick = onBack)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", modifier = Modifier.size(20.dp))
                     }
+                    Spacer(Modifier.width(14.dp))
+                    LiquidSectionTitle(title = "Skills", caption = "安装、启停和管理本机能力")
                 }
-            )
-        }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .padding(padding)
-                .navigationBarsPadding(),
+            }
+        ) { padding ->
+            LazyColumn(
+                modifier = Modifier
+                    .padding(padding)
+                    .navigationBarsPadding(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp
+                LiquidGlassCard(
+                    shape = RoundedCornerShape(24.dp),
+                    accentColor = Color.Transparent
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("手机端 Skills 管理", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("手机端 Skills 管理", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                         Text(
                             "兼容 Claude Code / opencode / agentskills 风格的 SKILL.md。可直接填 GitHub 仓库、目录、SKILL.md 或 raw URL；安装、启停、删除都在本机完成，模型申请新增 Skill 时也要你确认。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AssistChip(onClick = { newSkillDialog = true }, label = { Text("新建") }, leadingIcon = {
-                                Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+                            NeutralAssistChip(onClick = { newSkillDialog = true }, label = "新建", icon = {
+                                Icon(Icons.Default.Add, null, modifier = Modifier.size(17.dp))
                             })
-                            AssistChip(onClick = { urlDialog = true }, label = { Text("URL 安装") }, leadingIcon = {
-                                Icon(Icons.Default.Download, null, modifier = Modifier.size(18.dp))
+                            NeutralAssistChip(onClick = { urlDialog = true }, label = "URL 安装", icon = {
+                                Icon(Icons.Default.Download, null, modifier = Modifier.size(17.dp))
                             })
-                            AssistChip(onClick = { fileLauncher.launch(arrayOf("application/json", "text/*", "text/markdown", "*/*")) }, label = { Text("文件安装") }, leadingIcon = {
-                                Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(18.dp))
+                            NeutralAssistChip(onClick = { fileLauncher.launch(arrayOf("application/json", "text/*", "text/markdown", "*/*")) }, label = "文件安装", icon = {
+                                Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(17.dp))
                             })
                         }
                     }
@@ -145,6 +158,7 @@ fun SkillSettingsScreen(
                 )
             }
             item { Spacer(Modifier.height(20.dp)) }
+            }
         }
     }
 
@@ -184,6 +198,7 @@ fun SkillSettingsScreen(
     deleteTarget?.let { skill ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("删除 Skill") },
             text = { Text("确定删除「${skill.name}」？删除后模型不会再看到这个 Skill。") },
             confirmButton = {
@@ -204,23 +219,22 @@ private fun SkillRow(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp
+    LiquidGlassCard(
+        shape = RoundedCornerShape(22.dp),
+        accentColor = Color.Transparent
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Extension, null, modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Default.Extension, null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f))
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(skill.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(skill.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                     Text(
                         if (skill.builtIn) "内置 Skill" else "自定义 Skill",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(checked = skill.enabled, onCheckedChange = onToggle)
+                JemmySwitch(checked = skill.enabled, onCheckedChange = onToggle)
             }
             if (skill.description.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
@@ -233,19 +247,19 @@ private fun SkillRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (!skill.builtIn) {
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider()
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onEdit) {
+                    NeutralTextButton(onClick = onEdit) {
                         Icon(Icons.Default.Edit, null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.size(6.dp))
                         Text("编辑")
                     }
-                    TextButton(onClick = onDelete) {
+                    NeutralTextButton(onClick = onDelete) {
                         Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.size(6.dp))
                         Text("删除")
@@ -263,21 +277,24 @@ private fun SkillUrlDialog(
     onConfirm: (String) -> Unit
 ) {
     var url by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("从 URL 安装 Skill") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("支持 GitHub 仓库/目录/SKILL.md/raw URL，也支持 JSON、Markdown、纯文本 Skill。单文件上限 512KB。")
-                OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true, label = { Text("GitHub 或 SKILL.md URL") })
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            title = { Text("从 URL 安装 Skill") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("支持 GitHub 仓库/目录/SKILL.md/raw URL，也支持 JSON、Markdown、纯文本 Skill。单文件上限 512KB。")
+                OutlinedTextField(value = url, onValueChange = { url = it }, singleLine = true, label = { Text("GitHub 或 SKILL.md URL") }, colors = neutralTextFieldColors())
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(url) }, enabled = !installing && url.isNotBlank()) {
+            NeutralFilledButton(onClick = { onConfirm(url) }, enabled = !installing && url.isNotBlank()) {
                 Text(if (installing) "安装中" else "安装")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        dismissButton = { NeutralTextButton(onClick = onDismiss) { Text("取消") } }
     )
 }
 
@@ -293,21 +310,89 @@ private fun SkillEditDialog(
     var prompt by remember(skill?.id) { mutableStateOf(skill?.systemPrompt.orEmpty()) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = { Text(if (skill == null) "新建 Skill" else "编辑 Skill") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("名称") })
-                OutlinedTextField(value = description, onValueChange = { description = it }, maxLines = 2, label = { Text("说明") })
-                OutlinedTextField(value = keywords, onValueChange = { keywords = it }, singleLine = true, label = { Text("触发词，用逗号分隔") })
-                OutlinedTextField(value = prompt, onValueChange = { prompt = it }, minLines = 6, maxLines = 10, label = { Text("Skill 指令") })
+                OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("名称") }, colors = neutralTextFieldColors())
+                OutlinedTextField(value = description, onValueChange = { description = it }, maxLines = 2, label = { Text("说明") }, colors = neutralTextFieldColors())
+                OutlinedTextField(value = keywords, onValueChange = { keywords = it }, singleLine = true, label = { Text("触发词，用逗号分隔") }, colors = neutralTextFieldColors())
+                OutlinedTextField(value = prompt, onValueChange = { prompt = it }, minLines = 6, maxLines = 10, label = { Text("Skill 指令") }, colors = neutralTextFieldColors())
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(name, description, keywords, prompt) }, enabled = name.isNotBlank() && prompt.isNotBlank()) {
+            NeutralFilledButton(onClick = { onSave(name, description, keywords, prompt) }, enabled = name.isNotBlank() && prompt.isNotBlank()) {
                 Text("保存")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+        dismissButton = { NeutralTextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun NeutralAssistChip(
+    onClick: () -> Unit,
+    label: String,
+    icon: @Composable () -> Unit
+) {
+    AssistChip(
+        onClick = onClick,
+        label = { Text(label, color = MaterialTheme.colorScheme.onSurface) },
+        leadingIcon = icon,
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            labelColor = MaterialTheme.colorScheme.onSurface,
+            leadingIconContentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        border = AssistChipDefaults.assistChipBorder(
+            enabled = true,
+            borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.62f)
+        )
+    )
+}
+
+@Composable
+private fun neutralTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+    disabledContainerColor = MaterialTheme.colorScheme.surface,
+    focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
+    focusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    cursorColor = MaterialTheme.colorScheme.onSurface
+)
+
+@Composable
+private fun NeutralTextButton(
+    onClick: () -> Unit,
+    content: @Composable RowScope.() -> Unit
+) {
+    TextButton(
+        onClick = onClick,
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+        content = content
+    )
+}
+
+@Composable
+private fun NeutralFilledButton(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.onSurface,
+            contentColor = MaterialTheme.colorScheme.surface,
+            disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        ),
+        content = content
     )
 }
 
